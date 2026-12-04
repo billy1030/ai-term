@@ -1,0 +1,596 @@
+import React, { useEffect, useRef, useState } from "react";
+import {
+  Check,
+  CheckCircle2,
+  Circle,
+  Copy,
+  CornerDownLeft,
+  Eye,
+  FastForward,
+  Loader2,
+  Play,
+  Send,
+  ShieldAlert,
+  Sparkles,
+  Square,
+  Trash2,
+  XCircle,
+} from "lucide-react";
+import {
+  ChatTurn,
+  CommandProposalItem,
+  PlanItem,
+  SettingsInfo,
+  WS_BASE,
+  apiFetch,
+} from "../api";
+
+interface AiCopilotPanelProps {
+  sessionId: string;
+  settings: SettingsInfo | null;
+  selectedProvider: string;
+  selectedModel: string;
+}
+
+const QUICK_PROMPTS = [
+  "What is currently on my terminal screen?",
+  "Fix the error shown on screen",
+  "Audit disk, memory, CPU, and listening ports",
+  "Check failed systemd services",
+];
+
+function formatAssistantContent(raw: string, hasProposals: boolean): string {
+  let text = raw;
+  // Strip <plan>...</plan> (already shown in the Execution Plan card at top)
+  text = text.replace(/<plan>[\s\S]*?<\/plan>/gi, "");
+  // Strip incomplete streaming <plan>... while streaming
+  text = text.replace(/<plan>[\s\S]*$/gi, "");
+  // Strip <think>...</think>
+  text = text.replace(/<think>[\s\S]*?<\/think>/gi, "");
+  // Strip executable ```bash/sh/shell blocks when rendered as interactive Proposal Cards
+  if (hasProposals) {
+    text = text.replace(/```(?:bash|sh|zsh|shell)\s*\n[\s\S]*?\n```/gi, "");
+  }
+  return text.replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function estimateCommandRows(cmd: string): number {
+  const lines = cmd.split("\n");
+  let total = 0;
+  for (const line of lines) {
+    total += Math.max(1, Math.ceil(line.length / 46));
+  }
+  return Math.min(8, Math.max(2, total));
+}
+
+export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
+  sessionId,
+  settings,
+  selectedProvider,
+  selectedModel,
+}) => {
+  const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const [plan, setPlan] = useState<PlanItem[]>([]);
+  const [input, setInput] = useState("");
+  const [running, setRunning] = useState(false);
+  const [includeScreen, setIncludeScreen] = useState(true);
+  const [autoApproveSafe, setAutoApproveSafe] = useState(
+    settings?.auto_approve_safe ?? false
+  );
+  const [editedCommands, setEditedCommands] = useState<Record<string, string>>({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [screenPreview, setScreenPreview] = useState<string | null>(null);
+
+  const copyCommand = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+  const [telemetry, setTelemetry] = useState<string>("");
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const feedRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setTurns([]);
+    setPlan([]);
+    setTelemetry("");
+    setRunning(false);
+
+    const ws = new WebSocket(`${WS_BASE}/ws/ai/${sessionId}`);
+    wsRef.current = ws;
+
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      switch (msg.type) {
+        case "assistant_start":
+          setTurns((prev) => [
+            ...prev,
+            {
+              id: `ast-${Date.now()}-${Math.random()}`,
+              role: "assistant",
+              content: "",
+              proposals: [],
+            },
+          ]);
+          break;
+        case "token":
+          setTurns((prev) => {
+            if (prev.length === 0) return prev;
+            const updated = [...prev];
+            const last = { ...updated[updated.length - 1] };
+            last.content += msg.text || "";
+            updated[updated.length - 1] = last;
+            return updated;
+          });
+          break;
+        case "plan":
+          setPlan(msg.items || []);
+          break;
+        case "proposal": {
+          const prop: CommandProposalItem = {
+            proposal_id: msg.proposal_id,
+            command: msg.command,
+            purpose: msg.purpose,
+            risk_tier: msg.risk_tier,
+            requires_sudo: msg.requires_sudo,
+            auto_approved: msg.auto_approved,
+            status: msg.auto_approved ? "running" : "pending",
+          };
+          setEditedCommands((prev) => ({ ...prev, [prop.proposal_id]: prop.command }));
+          setTurns((prev) => {
+            if (prev.length === 0) return prev;
+            const updated = [...prev];
+            const last = { ...updated[updated.length - 1] };
+            last.proposals = [...(last.proposals || []), prop];
+            updated[updated.length - 1] = last;
+            return updated;
+          });
+          break;
+        }
+        case "command_running":
+          updateProposal(msg.proposal_id, { status: "running", command: msg.command });
+          break;
+        case "command_result":
+          updateProposal(msg.proposal_id, {
+            status: "done",
+            exit_code: msg.exit_code,
+            output: msg.output,
+          });
+          break;
+        case "proposal_resolved":
+          updateProposal(msg.proposal_id, {
+            status: msg.action === "inserted" ? "inserted" : "cancelled",
+          });
+          break;
+        case "status":
+          setTurns((prev) => [
+            ...prev,
+            { id: `sys-${Date.now()}`, role: "system", content: msg.message },
+          ]);
+          break;
+        case "error":
+          setRunning(false);
+          setTurns((prev) => [
+            ...prev,
+            { id: `err-${Date.now()}`, role: "system", content: `Error: ${msg.message}` },
+          ]);
+          break;
+        case "stopped":
+          setRunning(false);
+          setTurns((prev) => {
+            const cleaned = prev.map((turn) =>
+              turn.proposals
+                ? {
+                    ...turn,
+                    proposals: turn.proposals.map((p) =>
+                      p.status === "pending" || p.status === "running"
+                        ? { ...p, status: "cancelled" as const }
+                        : p
+                    ),
+                  }
+                : turn
+            );
+            const last = cleaned[cleaned.length - 1];
+            if (last?.role === "system" && last.content === (msg.message || "Stopped by user.")) {
+              return cleaned;
+            }
+            return [
+              ...cleaned,
+              {
+                id: `stop-${Date.now()}`,
+                role: "system",
+                content: msg.message || "Stopped by user.",
+              },
+            ];
+          });
+          break;
+        case "turn_done":
+          setRunning(false);
+          setTelemetry(
+            `${msg.provider}/${msg.model} • ${msg.steps} step${msg.steps === 1 ? "" : "s"} • ${
+              msg.elapsed_seconds
+            }s`
+          );
+          break;
+        case "cleared":
+          setTurns([]);
+          setPlan([]);
+          setTelemetry("");
+          break;
+      }
+    };
+
+    return () => {
+      ws.close();
+    };
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (feedRef.current) {
+      feedRef.current.scrollTop = feedRef.current.scrollHeight;
+    }
+  }, [turns, plan]);
+
+  const updateProposal = (proposalId: string, patch: Partial<CommandProposalItem>) => {
+    setTurns((prev) =>
+      prev.map((turn) => {
+        if (!turn.proposals?.some((p) => p.proposal_id === proposalId)) return turn;
+        return {
+          ...turn,
+          proposals: turn.proposals.map((p) =>
+            p.proposal_id === proposalId ? { ...p, ...patch } : p
+          ),
+        };
+      })
+    );
+  };
+
+  const sendMessage = (text?: string) => {
+    const content = (text ?? input).trim();
+    if (!content || running || wsRef.current?.readyState !== WebSocket.OPEN) return;
+    setTurns((prev) => [
+      ...prev,
+      { id: `usr-${Date.now()}`, role: "user", content },
+    ]);
+    setInput("");
+    setRunning(true);
+    wsRef.current.send(
+      JSON.stringify({
+        type: "chat",
+        message: content,
+        include_screen: includeScreen,
+        auto_approve_safe: autoApproveSafe,
+        provider: selectedProvider || null,
+        model: selectedModel || null,
+      })
+    );
+  };
+
+  const sendApproval = (
+    proposalId: string,
+    action: "run" | "run_all" | "insert" | "cancel"
+  ) => {
+    if (wsRef.current?.readyState !== WebSocket.OPEN) return;
+    wsRef.current.send(
+      JSON.stringify({
+        type: "approve",
+        proposal_id: proposalId,
+        action,
+        command: editedCommands[proposalId],
+      })
+    );
+  };
+
+  const previewScreen = async () => {
+    try {
+      const data = await apiFetch<{ screen: string }>(
+        `/api/sessions/${sessionId}/screen`
+      );
+      setScreenPreview(data.screen || "(Screen is currently empty)");
+    } catch (err) {
+      setScreenPreview(`Failed to capture screen: ${err}`);
+    }
+  };
+
+  return (
+    <div className="ai-pane">
+      <div className="pane-header">
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <Sparkles size={14} color="var(--accent)" />
+          AI Copilot
+        </span>
+        <div style={{ display: "flex", gap: 4 }}>
+          <button className="icon-btn" onClick={previewScreen} title="Inspect live screen sent to AI">
+            <Eye size={13} />
+          </button>
+          <button
+            className="icon-btn"
+            onClick={() => wsRef.current?.send(JSON.stringify({ type: "clear" }))}
+            title="Clear chat history"
+          >
+            <Trash2 size={13} />
+          </button>
+        </div>
+      </div>
+
+      <div className="ai-controls">
+        <label className="toggle-label" title="Automatically attach live terminal screen to each message">
+          <input
+            type="checkbox"
+            checked={includeScreen}
+            onChange={(e) => setIncludeScreen(e.target.checked)}
+          />
+          See Screen
+        </label>
+        <label className="toggle-label" title="Auto-execute [SAFE] read-only commands without prompting">
+          <input
+            type="checkbox"
+            checked={autoApproveSafe}
+            onChange={(e) => setAutoApproveSafe(e.target.checked)}
+          />
+          Auto-Run [SAFE]
+        </label>
+        {telemetry && (
+          <span style={{ marginLeft: "auto", color: "var(--text-2)", fontSize: 11 }}>
+            {telemetry}
+          </span>
+        )}
+      </div>
+
+      {plan.length > 0 && (
+        <div className="plan-box">
+          <div className="plan-title">Execution Plan</div>
+          {plan.map((item, idx) => (
+            <div key={idx} className="plan-item">
+              {item.status === "done" && <CheckCircle2 size={13} color="var(--green)" />}
+              {item.status === "in_progress" && <Loader2 size={13} color="var(--accent)" />}
+              {item.status === "failed" && <XCircle size={13} color="var(--red)" />}
+              {item.status === "pending" && <Circle size={13} color="var(--text-2)" />}
+              <span>{item.text}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="chat-feed" ref={feedRef}>
+        {turns.length === 0 && (
+          <div style={{ color: "var(--text-2)", fontSize: 12.5, padding: "12px 4px" }}>
+            AI Copilot can see your active SSH terminal screen and propose or execute commands step-by-step with safety checks.
+          </div>
+        )}
+
+        {turns.map((turn, idx) => {
+          const displayText =
+            turn.role === "assistant"
+              ? formatAssistantContent(turn.content, Boolean(turn.proposals?.length))
+              : turn.content;
+          if (turn.role === "system") {
+            return (
+              <div key={turn.id} className="chat-msg system">
+                {displayText}
+              </div>
+            );
+          }
+          return (
+          <div key={turn.id} className={`chat-msg ${turn.role}`}>
+            <div className="chat-msg-header">
+              <span>{turn.role === "user" ? "You" : "✦ AI Copilot"}</span>
+              <span style={{ color: "var(--text-2)", fontWeight: 500 }}>#{idx + 1}</span>
+            </div>
+            <div className="chat-msg-body">
+            {displayText && <div>{displayText}</div>}
+            {turn.proposals?.map((p) => (
+              <div key={p.proposal_id} className="proposal-card">
+                <div className="proposal-header">
+                  <span className={`risk-badge risk-${p.risk_tier}`}>
+                    {p.risk_tier === "safe"
+                      ? "SAFE"
+                      : p.risk_tier === "mutating"
+                      ? "MUTATING"
+                      : "HIGH RISK"}
+                  </span>
+                  <span style={{ fontSize: 11, color: "var(--text-2)" }}>
+                    {p.requires_sudo ? "sudo • " : ""}
+                    {p.status}
+                  </span>
+                </div>
+
+                <textarea
+                  className="proposal-cmd-input"
+                  rows={estimateCommandRows(editedCommands[p.proposal_id] || p.command)}
+                  value={editedCommands[p.proposal_id] ?? p.command}
+                  disabled={p.status !== "pending"}
+                  onChange={(e) =>
+                    setEditedCommands((prev) => ({
+                      ...prev,
+                      [p.proposal_id]: e.target.value,
+                    }))
+                  }
+                />
+
+                <div className="proposal-actions">
+                  {p.status === "pending" && (
+                    <>
+                      <button
+                        className="btn-primary"
+                        onClick={() => sendApproval(p.proposal_id, "run")}
+                      >
+                        <Play size={12} /> Run
+                      </button>
+                      {p.risk_tier !== "high_risk" && (
+                        <button
+                          className="btn-secondary"
+                          onClick={() => sendApproval(p.proposal_id, "run_all")}
+                          title="Auto-approve non-high-risk steps for this task"
+                        >
+                          <FastForward size={12} /> Run All
+                        </button>
+                      )}
+                      <button
+                        className="btn-secondary"
+                        onClick={() => sendApproval(p.proposal_id, "insert")}
+                        title="Paste into terminal without executing"
+                      >
+                        <CornerDownLeft size={12} /> Insert
+                      </button>
+                      <button
+                        className="btn-secondary"
+                        onClick={() => sendApproval(p.proposal_id, "cancel")}
+                        style={{ color: "#f87171" }}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  )}
+                  <button
+                    className="btn-secondary"
+                    style={{ marginLeft: "auto" }}
+                    onClick={() =>
+                      copyCommand(p.proposal_id, editedCommands[p.proposal_id] ?? p.command)
+                    }
+                    title="Copy command to clipboard"
+                  >
+                    {copiedId === p.proposal_id ? (
+                      <>
+                        <Check size={12} color="var(--green)" /> Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy size={12} /> Copy
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {p.status === "running" && (
+                  <div style={{ fontSize: 11.5, color: "var(--accent)", display: "flex", alignItems: "center", gap: 6 }}>
+                    <Loader2 size={13} /> Running on SSH terminal...
+                  </div>
+                )}
+
+                {p.output !== undefined && (
+                  <div className="proposal-output">
+                    <div style={{ color: p.exit_code === 0 ? "var(--green)" : "var(--amber)", marginBottom: 4 }}>
+                      exit code: {p.exit_code ?? "?"}
+                    </div>
+                    {p.output || "(no output)"}
+                  </div>
+                )}
+              </div>
+            ))}
+            </div>
+          </div>
+          );
+        })}
+      </div>
+
+      <div className="quick-chips">
+        {QUICK_PROMPTS.map((q) => (
+          <button key={q} className="chip" disabled={running} onClick={() => sendMessage(q)}>
+            {q}
+          </button>
+        ))}
+      </div>
+
+      {running && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "5px 10px",
+            background: "rgba(56, 189, 248, 0.08)",
+            borderTop: "1px solid rgba(56, 189, 248, 0.25)",
+            fontSize: 11.5,
+            color: "var(--text-1)",
+          }}
+        >
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <Loader2 size={13} color="var(--accent)" />
+            AI agent is running...
+          </span>
+          <span style={{ color: "var(--text-2)", fontSize: 11 }}>Press Esc or Stop</span>
+        </div>
+      )}
+
+      <div className="chat-input-bar">
+        <textarea
+          placeholder="Ask AI about this terminal or give a multi-step goal... (Enter to send)"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && running) {
+              e.preventDefault();
+              wsRef.current?.send(JSON.stringify({ type: "stop" }));
+              setRunning(false);
+              return;
+            }
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              sendMessage();
+            }
+          }}
+        />
+        {running ? (
+          <button
+            style={{
+              background: "#dc2626",
+              color: "#fff",
+              height: 40,
+              padding: "0 12px",
+              borderRadius: 6,
+              fontWeight: 600,
+              fontSize: 12,
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 5,
+            }}
+            onClick={() => {
+              wsRef.current?.send(JSON.stringify({ type: "stop" }));
+              setRunning(false);
+            }}
+            title="Stop AI agent (Esc)"
+          >
+            <Square size={12} fill="#fff" /> Stop
+          </button>
+        ) : (
+          <button
+            className="btn-primary"
+            style={{ height: 40 }}
+            onClick={() => sendMessage()}
+            disabled={!input.trim()}
+          >
+            <Send size={14} />
+          </button>
+        )}
+      </div>
+
+      {screenPreview !== null && (
+        <div className="modal-backdrop" onClick={() => setScreenPreview(null)}>
+          <div className="modal-card" style={{ width: 680 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <ShieldAlert size={15} color="var(--accent)" />
+                Live Screen Context (Redacted for AI)
+              </strong>
+              <button className="btn-secondary" onClick={() => setScreenPreview(null)}>
+                Close
+              </button>
+            </div>
+            <pre
+              className="proposal-output"
+              style={{ maxHeight: 420, margin: 0, whiteSpace: "pre-wrap" }}
+            >
+              {screenPreview}
+            </pre>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

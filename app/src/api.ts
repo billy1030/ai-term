@@ -1,0 +1,90 @@
+export const API_BASE = "http://127.0.0.1:18765";
+export const WS_BASE = "ws://127.0.0.1:18765";
+
+export interface HostProfile {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  auth_type: "password" | "key" | "agent";
+  private_key_path?: string | null;
+  password?: string | null;
+  group: string;
+  notes: string;
+  source?: "saved" | "ssh_config";
+}
+
+export interface SessionInfo {
+  session_id: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  connected: boolean;
+  created_at: number;
+}
+
+export interface SftpEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+  permissions: string;
+  mtime: number;
+}
+
+export interface SettingsInfo {
+  config_path: string;
+  default_provider: string;
+  model: string;
+  auto_approve_safe: boolean;
+  max_agent_steps: number;
+  fallback_provider?: string | null;
+  providers: string[];
+}
+
+export interface PlanItem {
+  status: "pending" | "in_progress" | "done" | "failed";
+  text: string;
+}
+
+export interface CommandProposalItem {
+  proposal_id: string;
+  command: string;
+  purpose: string;
+  risk_tier: "safe" | "mutating" | "high_risk";
+  requires_sudo: boolean;
+  auto_approved: boolean;
+  status: "pending" | "running" | "done" | "cancelled" | "inserted";
+  exit_code?: number | null;
+  output?: string;
+}
+
+export interface ChatTurn {
+  id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  proposals?: CommandProposalItem[];
+}
+
+export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers || {}),
+    },
+  });
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      const body = await res.json();
+      detail = body.detail || detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
+  }
+  return res.json();
+}

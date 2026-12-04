@@ -1,0 +1,32 @@
+# Python & Backend
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+backend/build/
+backend/dist/
+backend/*.spec
+*.log
+
+# Node, Vite & Tauri / Rust
+node_modules/
+app/dist/
+app/src-tauri/target/
+app/src-tauri/gen/
+
+# Standalone Release Binaries & Local Secrets
+release/*.exe
+release/config.toml
+config.toml
+hosts.json
+.env
+.env.*
+*.db
+*.sqlite*
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

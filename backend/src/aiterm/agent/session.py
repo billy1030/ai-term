@@ -1,0 +1,311 @@
+"""Screen-aware AI chat & autonomous multi-step agent loop for SSH sessions."""
+
+import asyncio
+import time
+import uuid
+from typing import Any, Awaitable, Callable, Dict, List, Optional
+
+from aiterm.config.settings import AitermSettings, get_settings
+from aiterm.privacy.guard import PrivacyGuard
+from aiterm.providers.base import BaseProvider, ChatMessage
+from aiterm.providers.factory import get_provider
+from aiterm.providers.prompts import SYSTEM_PROMPT_SSH_AGENT
+from aiterm.providers.schema import extract_bash_commands, extract_plan
+from aiterm.safety.classifier import RiskLevel, classify_risk
+from aiterm.ssh.session import SSHSession
+from aiterm.storage.history import CommandHistoryStore
+
+EventSender = Callable[[Dict[str, Any]], Awaitable[None]]
+
+
+class ApprovalDecision:
+    def __init__(self, action: str, command: Optional[str] = None) -> None:
+        self.action = action  # run | run_all | insert | cancel
+        self.command = command
+
+
+class AgentSession:
+    """Manages per-SSH-tab AI conversation and multi-step execution loop."""
+
+    def __init__(
+        self,
+        session_id: str,
+        settings: Optional[AitermSettings] = None,
+        history_store: Optional[CommandHistoryStore] = None,
+    ) -> None:
+        self.session_id = session_id
+        self.settings = settings or get_settings()
+        self.history_store = history_store
+        self.messages: List[ChatMessage] = []
+        self._pending_approvals: Dict[str, asyncio.Future[ApprovalDecision]] = {}
+        self._cancel_requested = False
+        self._running_command = False
+
+    def clear(self) -> None:
+        self.messages.clear()
+
+    def request_stop(self) -> None:
+        self._cancel_requested = True
+        for fut in list(self._pending_approvals.values()):
+            if not fut.done():
+                fut.set_result(ApprovalDecision("cancel"))
+
+    def resolve_approval(self, proposal_id: str, action: str, command: Optional[str] = None) -> bool:
+        fut = self._pending_approvals.get(proposal_id)
+        if fut and not fut.done():
+            fut.set_result(ApprovalDecision(action=action, command=command))
+            return True
+        return False
+
+    def _build_system_prompt(self, ssh_session: SSHSession) -> str:
+        base = SYSTEM_PROMPT_SSH_AGENT
+        if self.settings.general.system_prompt:
+            base += f"\n\nADDITIONAL USER INSTRUCTIONS:\n{self.settings.general.system_prompt}"
+        base += f"\n\nACTIVE SSH TARGET: {ssh_session.username}@{ssh_session.host}:{ssh_session.port} (tab: {ssh_session.name})"
+        return base
+
+    def _resolve_provider(
+        self, provider_override: Optional[str], model_override: Optional[str]
+    ) -> BaseProvider:
+        return get_provider(
+            name=provider_override,
+            model=model_override,
+            settings=self.settings,
+            validate=True,
+        )
+
+    async def _stream_with_fallback(
+        self,
+        provider_override: Optional[str],
+        model_override: Optional[str],
+        system_prompt: str,
+        send_event: EventSender,
+    ) -> tuple[str, str, str]:
+        provider = self._resolve_provider(provider_override, model_override)
+        try:
+            chunks: List[str] = []
+            async for token in provider.stream_chat(self.messages, system_prompt=system_prompt):
+                if self._cancel_requested:
+                    break
+                chunks.append(token)
+                await send_event({"type": "token", "text": token})
+            return ("".join(chunks), provider.name, provider.model)
+        except Exception as primary_exc:
+            fb_name = self.settings.general.fallback_provider
+            if fb_name and fb_name.lower() != provider.name.lower():
+                await send_event(
+                    {
+                        "type": "status",
+                        "message": f"Primary provider '{provider.name}' failed ({primary_exc}). Falling back to '{fb_name}'...",
+                    }
+                )
+                fb_provider = get_provider(
+                    name=fb_name,
+                    model=self.settings.general.fallback_model,
+                    settings=self.settings,
+                    validate=True,
+                )
+                chunks = []
+                async for token in fb_provider.stream_chat(self.messages, system_prompt=system_prompt):
+                    if self._cancel_requested:
+                        break
+                    chunks.append(token)
+                    await send_event({"type": "token", "text": token})
+                return ("".join(chunks), fb_provider.name, fb_provider.model)
+            raise
+
+    async def run_turn(
+        self,
+        user_message: str,
+        ssh_session: SSHSession,
+        send_event: EventSender,
+        auto_approve_safe: Optional[bool] = None,
+        provider_override: Optional[str] = None,
+        model_override: Optional[str] = None,
+        include_screen: bool = True,
+    ) -> None:
+        self._cancel_requested = False
+        self.settings = get_settings()
+        started_at = time.perf_counter()
+        auto_safe = (
+            self.settings.general.auto_approve_safe
+            if auto_approve_safe is None
+            else auto_approve_safe
+        )
+        approve_all_non_high_risk = False
+
+        # Attach live SSH screen snapshot so AI sees what is currently on screen
+        screen_block = ""
+        if include_screen:
+            snapshot = ssh_session.screen.get_ai_snapshot(
+                max_total_lines=120, redact=True
+            )
+            if snapshot:
+                screen_block = f'\n\n<terminal_screen untrusted="true">\n{snapshot}\n</terminal_screen>'
+
+        prompt_content = PrivacyGuard.redact_credentials(user_message) + screen_block
+        self.messages.append(ChatMessage(role="user", content=prompt_content))
+
+        # Keep conversation window bounded
+        if len(self.messages) > 40:
+            self.messages = self.messages[-40:]
+
+        system_prompt = self._build_system_prompt(ssh_session)
+        max_steps = self.settings.general.max_agent_steps
+        steps = 0
+        used_provider = provider_override or self.settings.general.default_provider
+        used_model = model_override or self.settings.general.model
+
+        try:
+            while steps < max_steps and not self._cancel_requested:
+                steps += 1
+                await send_event({"type": "assistant_start", "step": steps})
+
+                full_reply, used_provider, used_model = await self._stream_with_fallback(
+                    provider_override=provider_override,
+                    model_override=model_override,
+                    system_prompt=system_prompt,
+                    send_event=send_event,
+                )
+
+                self.messages.append(ChatMessage(role="assistant", content=full_reply))
+                await send_event({"type": "assistant_end", "step": steps, "content": full_reply})
+
+                # Parse <plan> if present
+                plan_items = extract_plan(full_reply)
+                if plan_items:
+                    await send_event(
+                        {"type": "plan", "items": [item.model_dump() for item in plan_items]}
+                    )
+
+                if self._cancel_requested:
+                    break
+
+                # Extract executable ```bash command proposals
+                proposals = extract_bash_commands(full_reply)
+                if not proposals:
+                    # Final summary / answer — no further commands to run
+                    break
+
+                # Process the first proposed command (multi-step loop runs 1 verified step at a time)
+                proposal = proposals[0]
+                risk_level = classify_risk(proposal.command, proposal.risk_tier)
+                proposal_id = uuid.uuid4().hex[:10]
+
+                should_auto_run = (
+                    (auto_safe and risk_level == RiskLevel.SAFE)
+                    or (approve_all_non_high_risk and risk_level != RiskLevel.HIGH_RISK)
+                )
+
+                await send_event(
+                    {
+                        "type": "proposal",
+                        "proposal_id": proposal_id,
+                        "command": proposal.command,
+                        "purpose": proposal.purpose,
+                        "risk_tier": risk_level.value,
+                        "requires_sudo": proposal.requires_sudo,
+                        "auto_approved": should_auto_run,
+                    }
+                )
+
+                cmd_to_run = proposal.command
+                if not should_auto_run:
+                    loop = asyncio.get_running_loop()
+                    fut: asyncio.Future[ApprovalDecision] = loop.create_future()
+                    self._pending_approvals[proposal_id] = fut
+                    try:
+                        decision = await fut
+                    finally:
+                        self._pending_approvals.pop(proposal_id, None)
+
+                    if decision.action == "cancel":
+                        await send_event(
+                            {"type": "proposal_resolved", "proposal_id": proposal_id, "action": "cancelled"}
+                        )
+                        self.messages.append(
+                            ChatMessage(
+                                role="user",
+                                content="[User cancelled command execution. Stop and await further instructions.]",
+                            )
+                        )
+                        break
+
+                    if decision.command and decision.command.strip():
+                        cmd_to_run = decision.command.strip()
+
+                    if decision.action == "insert":
+                        # Insert into terminal without pressing Enter
+                        ssh_session.write(cmd_to_run)
+                        await send_event(
+                            {"type": "proposal_resolved", "proposal_id": proposal_id, "action": "inserted"}
+                        )
+                        break
+
+                    if decision.action == "run_all":
+                        approve_all_non_high_risk = True
+
+                # Execute command directly on the live SSH terminal!
+                final_risk = classify_risk(cmd_to_run).value
+                await send_event(
+                    {
+                        "type": "command_running",
+                        "proposal_id": proposal_id,
+                        "command": cmd_to_run,
+                    }
+                )
+
+                self._running_command = True
+                try:
+                    output, exit_code = await ssh_session.run_command_and_capture(
+                        cmd_to_run,
+                        timeout=self.settings.execution.timeout_seconds,
+                    )
+                finally:
+                    self._running_command = False
+
+                if self.history_store:
+                    try:
+                        self.history_store.record(
+                            session_id=ssh_session.session_id,
+                            host=f"{ssh_session.username}@{ssh_session.host}:{ssh_session.port}",
+                            command=cmd_to_run,
+                            risk_tier=final_risk,
+                            exit_code=exit_code,
+                            output=output,
+                        )
+                    except Exception:
+                        pass
+
+                await send_event(
+                    {
+                        "type": "command_result",
+                        "proposal_id": proposal_id,
+                        "command": cmd_to_run,
+                        "exit_code": exit_code,
+                        "output": output,
+                    }
+                )
+
+                # Feed captured output back into the agent loop
+                feedback = (
+                    f'<command_output untrusted="true" exit_code="{exit_code}">\n'
+                    f"{output or '(no output)'}\n"
+                    f"</command_output>"
+                )
+                self.messages.append(ChatMessage(role="user", content=feedback))
+
+            elapsed = time.perf_counter() - started_at
+            await send_event(
+                {
+                    "type": "turn_done",
+                    "steps": steps,
+                    "elapsed_seconds": round(elapsed, 2),
+                    "provider": used_provider,
+                    "model": used_model,
+                }
+            )
+        except asyncio.CancelledError:
+            await send_event({"type": "stopped", "message": "Stopped by user."})
+        except Exception as exc:
+            await send_event({"type": "error", "message": str(exc)})
