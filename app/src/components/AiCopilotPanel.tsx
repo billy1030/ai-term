@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import {
   Check,
   CheckCircle2,
@@ -383,7 +385,30 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
               <span style={{ color: "var(--text-2)", fontWeight: 500 }}>#{idx + 1}</span>
             </div>
             <div className="chat-msg-body">
-            {displayText && <div>{displayText}</div>}
+            {displayText &&
+              (turn.role === "assistant" ? (
+                <div className="md-body">
+                  <ReactMarkdown
+                    remarkPlugins={[remarkGfm]}
+                    components={{
+                      table: ({ children }) => (
+                        <div className="md-table-wrap">
+                          <table>{children}</table>
+                        </div>
+                      ),
+                      a: ({ href, children }) => (
+                        <a href={href} target="_blank" rel="noreferrer">
+                          {children}
+                        </a>
+                      ),
+                    }}
+                  >
+                    {displayText}
+                  </ReactMarkdown>
+                </div>
+              ) : (
+                <div>{displayText}</div>
+              ))}
             {turn.proposals?.map((p) => (
               <div key={p.proposal_id} className="proposal-card">
                 <div className="proposal-header">
