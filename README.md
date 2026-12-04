@@ -4,7 +4,7 @@ A desktop SSH terminal with live screen-aware AI assistance, autonomous multi-st
 
 Designed for **both Linux/Unix servers and network devices**, reusing the multi-provider LLM architecture, `PrivacyGuard`, and `SafetyClassifier` from `aishell`.
 
-![AI Term Layout](design/ai-term-layout.png)
+![AI Term Demo](docs/assets/demo.jpg)
 
 ---
 
