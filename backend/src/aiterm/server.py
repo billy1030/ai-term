@@ -29,7 +29,7 @@ async def lifespan(_app: FastAPI):
     await ssh_manager.close_all()
 
 
-app = FastAPI(title="AI SSH Terminal Backend", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="AI SSH Terminal Backend", version="0.1.1", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

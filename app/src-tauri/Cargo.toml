@@ -1,6 +1,6 @@
 [package]
 name = "ai-term"
-version = "0.1.0"
+version = "0.1.1"
 description = "AI SSH Terminal desktop app"
 authors = ["ai-term"]
 edition = "2021"

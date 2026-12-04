@@ -267,6 +267,7 @@ export default function App() {
         <div className="brand">
           <TerminalIcon size={16} />
           <span>AI Term</span>
+          <span style={{ fontSize: 10.5, fontWeight: 500, color: "var(--text-2)" }}>v0.1.1</span>
         </div>
 
         <button
