@@ -2,7 +2,7 @@
 
 A **Tauri v2 + React + xterm.js + Python FastAPI/AsyncSSH** desktop SSH terminal with live screen-aware AI assistance, autonomous multi-step execution, deterministic safety gating, and an integrated SFTP file browser.
 
-Designed for **both Linux/Unix servers and network devices** (Ruckus ICX/FastIron, Cisco IOS/NX-OS, Juniper Junos, Arista EOS, Huawei, FortiGate, F5 BIG-IP, and more), reusing the multi-provider LLM architecture, `PrivacyGuard`, and `SafetyClassifier` from `aishell` (`c:\ai\ais`).
+Designed for **both Linux/Unix servers and network devices**, reusing the multi-provider LLM architecture, `PrivacyGuard`, and `SafetyClassifier` from `aishell`.
 
 ![AI Term Layout](design/ai-term-layout.png)
 
