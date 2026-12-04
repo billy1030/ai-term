@@ -17,6 +17,7 @@ app/src-tauri/gen/
 
 # Standalone Release Binaries & Local Secrets
 release/*.exe
+release/*.zip
 release/config.toml
 config.toml
 hosts.json
