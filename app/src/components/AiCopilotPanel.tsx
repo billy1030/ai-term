@@ -7,6 +7,7 @@ import {
   Circle,
   Copy,
   CornerDownLeft,
+  Download,
   Eye,
   FastForward,
   Loader2,
@@ -299,6 +300,105 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
     }
   };
 
+  const findPendingProposalId = (): string | null => {
+    for (let i = turns.length - 1; i >= 0; i--) {
+      const props = turns[i].proposals;
+      if (!props) continue;
+      for (let j = props.length - 1; j >= 0; j--) {
+        if (props[j].status === "pending") {
+          return props[j].proposal_id;
+        }
+      }
+    }
+    return null;
+  };
+
+  const pendingProposalId = findPendingProposalId();
+
+  const handleGoAhead = () => {
+    if (pendingProposalId) {
+      sendApproval(pendingProposalId, "run");
+      return;
+    }
+    if (!running) {
+      sendMessage("Go ahead");
+    }
+  };
+
+  const exportMarkdown = () => {
+    const lines: string[] = [];
+    const now = new Date();
+    const stamp = now.toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    lines.push(`# AI Assistant Conversation`);
+    lines.push(``);
+    lines.push(`- **Exported:** ${now.toLocaleString()}`);
+    lines.push(`- **Session ID:** \`${sessionId}\``);
+    if (telemetry) lines.push(`- **Last Turn:** ${telemetry}`);
+    lines.push(``);
+
+    if (plan.length > 0) {
+      lines.push(`## Execution Plan`);
+      lines.push(``);
+      const iconMap: Record<PlanItem["status"], string> = {
+        done: "[x]",
+        in_progress: "[~]",
+        pending: "[ ]",
+        failed: "[!]",
+      };
+      for (const item of plan) {
+        lines.push(`- ${iconMap[item.status]} ${item.text}`);
+      }
+      lines.push(``);
+    }
+
+    lines.push(`## Transcript`);
+    lines.push(``);
+    turns.forEach((turn, idx) => {
+      if (turn.role === "system") {
+        lines.push(`> **Notice:** ${turn.content}`);
+        lines.push(``);
+        return;
+      }
+      const roleLabel = turn.role === "user" ? "You" : "AI Assistant";
+      lines.push(`### #${idx + 1} — ${roleLabel}`);
+      lines.push(``);
+      const body =
+        turn.role === "assistant"
+          ? formatAssistantContent(turn.content, Boolean(turn.proposals?.length))
+          : turn.content;
+      if (body) {
+        lines.push(body);
+        lines.push(``);
+      }
+      if (turn.proposals?.length) {
+        for (const p of turn.proposals) {
+          const cmd = editedCommands[p.proposal_id] ?? p.command;
+          lines.push(`**Command** (\`${p.risk_tier.toUpperCase()}\`, status: \`${p.status}\`):`);
+          lines.push("```bash");
+          lines.push(cmd);
+          lines.push("```");
+          if (p.output !== undefined) {
+            lines.push(`**Output** (exit code: \`${p.exit_code ?? "?"}\`):`);
+            lines.push("```text");
+            lines.push(p.output || "(no output)");
+            lines.push("```");
+          }
+          lines.push(``);
+        }
+      }
+    });
+
+    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `ai-assistant-${stamp}.md`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="ai-pane">
       <div className="pane-header">
@@ -309,6 +409,14 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
         <div style={{ display: "flex", gap: 4 }}>
           <button className="icon-btn" onClick={previewScreen} title="Inspect live screen sent to AI">
             <Eye size={13} />
+          </button>
+          <button
+            className="icon-btn"
+            onClick={exportMarkdown}
+            disabled={turns.length === 0}
+            title="Export conversation to Markdown (.md)"
+          >
+            <Download size={13} />
           </button>
           <button
             className="icon-btn"
@@ -561,6 +669,25 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
             }
           }}
         />
+        <button
+          className="btn-primary"
+          style={{
+            height: 40,
+            background: "var(--green)",
+            color: "#051b11",
+            whiteSpace: "nowrap",
+            padding: "0 10px",
+          }}
+          disabled={running && !pendingProposalId}
+          onClick={handleGoAhead}
+          title={
+            pendingProposalId
+              ? "Approve and run the pending command"
+              : "Tell AI Assistant to go ahead with the next step"
+          }
+        >
+          <Play size={12} /> Go Ahead
+        </button>
         {running ? (
           <button
             style={{
