@@ -1,8 +1,15 @@
-:root {
+:root,
+[data-theme="midnight"] {
   --bg-0: #0b0f17;
   --bg-1: #111827;
   --bg-2: #172033;
   --bg-3: #1f2b42;
+  --term-bg: #0a0e14;
+  --card-ai-bg: #141d2e;
+  --card-ai-header: rgba(30, 41, 59, 0.75);
+  --card-ai-title: #93c5fd;
+  --card-cmd-bg: #080c14;
+  --cmd-input-bg: #06090f;
   --border: #26324a;
   --text-0: #f1f5f9;
   --text-1: #cbd5e1;
@@ -14,6 +21,94 @@
   --red: #ef4444;
   --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
+}
+
+[data-theme="tokyo-night"] {
+  --bg-0: #16161e;
+  --bg-1: #1a1b26;
+  --bg-2: #24283b;
+  --bg-3: #2f3549;
+  --term-bg: #16161e;
+  --card-ai-bg: #1f2335;
+  --card-ai-header: rgba(36, 40, 59, 0.9);
+  --card-ai-title: #7aa2f7;
+  --card-cmd-bg: #13141c;
+  --cmd-input-bg: #101118;
+  --border: #333b57;
+  --text-0: #c0caf5;
+  --text-1: #a9b1d6;
+  --text-2: #737aa2;
+  --accent: #7aa2f7;
+  --accent-strong: #5d7ce0;
+  --green: #9ece6a;
+  --amber: #e0af68;
+  --red: #f7768e;
+}
+
+[data-theme="dracula"] {
+  --bg-0: #1e1f29;
+  --bg-1: #282a36;
+  --bg-2: #313444;
+  --bg-3: #3d4157;
+  --term-bg: #1e1f29;
+  --card-ai-bg: #2a2c3a;
+  --card-ai-header: rgba(68, 71, 90, 0.7);
+  --card-ai-title: #bd93f9;
+  --card-cmd-bg: #191a24;
+  --cmd-input-bg: #14151d;
+  --border: #44475a;
+  --text-0: #f8f8f2;
+  --text-1: #d6d8e3;
+  --text-2: #9ea4c2;
+  --accent: #bd93f9;
+  --accent-strong: #9b6bf2;
+  --green: #50fa7b;
+  --amber: #f1fa8c;
+  --red: #ff5555;
+}
+
+[data-theme="emerald"] {
+  --bg-0: #060d0a;
+  --bg-1: #0a1612;
+  --bg-2: #10231c;
+  --bg-3: #163329;
+  --term-bg: #060d0a;
+  --card-ai-bg: #0d1d17;
+  --card-ai-header: rgba(16, 44, 34, 0.85);
+  --card-ai-title: #34d399;
+  --card-cmd-bg: #050c09;
+  --cmd-input-bg: #040907;
+  --border: #1e4235;
+  --text-0: #ecfdf5;
+  --text-1: #a7f3d0;
+  --text-2: #6ee7b7;
+  --accent: #10b981;
+  --accent-strong: #059669;
+  --green: #34d399;
+  --amber: #fbbf24;
+  --red: #f87171;
+}
+
+[data-theme="light"] {
+  --bg-0: #f1f5f9;
+  --bg-1: #ffffff;
+  --bg-2: #f8fafc;
+  --bg-3: #e2e8f0;
+  --term-bg: #ffffff;
+  --card-ai-bg: #ffffff;
+  --card-ai-header: #f1f5f9;
+  --card-ai-title: #0369a1;
+  --card-cmd-bg: #f8fafc;
+  --cmd-input-bg: #ffffff;
+  --border: #cbd5e1;
+  --text-0: #0f172a;
+  --text-1: #334155;
+  --text-2: #64748b;
+  --accent: #0284c7;
+  --accent-strong: #0369a1;
+  --green: #16a34a;
+  --amber: #d97706;
+  --red: #dc2626;
 }
 
 * {
@@ -31,12 +126,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #2b3c5a;
+  background: var(--border);
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #38bdf8;
+  background: var(--accent);
 }
 
 ::-webkit-scrollbar-corner {
@@ -324,7 +419,7 @@ textarea:focus {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  background: #0a0e14;
+  background: var(--term-bg);
 }
 
 .terminal-stack {
@@ -505,22 +600,22 @@ textarea:focus {
 }
 
 .chat-msg.assistant {
-  background: #141d2e;
-  border: 1px solid #2b3c5a;
+  background: var(--card-ai-bg);
+  border: 1px solid var(--border);
   border-left: 3px solid var(--accent);
   width: 100%;
 }
 
 .chat-msg.assistant .chat-msg-header {
-  color: #93c5fd;
-  background: rgba(30, 41, 59, 0.75);
+  color: var(--card-ai-title);
+  background: var(--card-ai-header);
 }
 
 .chat-msg.system {
   background: rgba(245, 158, 11, 0.1);
   border: 1px solid rgba(245, 158, 11, 0.38);
   border-left: 3px solid var(--amber);
-  color: #fde68a;
+  color: var(--amber);
   font-size: 12px;
   padding: 8px 11px;
 }
@@ -528,8 +623,8 @@ textarea:focus {
 /* Proposal Card */
 .proposal-card {
   margin-top: 10px;
-  background: #080c14;
-  border: 1px solid #2c3e5e;
+  background: var(--card-cmd-bg);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 10px;
   display: flex;
@@ -574,8 +669,8 @@ textarea:focus {
   width: 100%;
   font-family: var(--font-mono);
   font-size: 12px;
-  background: #06090f;
-  color: #e2e8f0;
+  background: var(--cmd-input-bg);
+  color: var(--text-0);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 7px 8px;
@@ -592,7 +687,7 @@ textarea:focus {
 .proposal-output {
   font-family: var(--font-mono);
   font-size: 11px;
-  background: #06090f;
+  background: var(--cmd-input-bg);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 6px 8px;

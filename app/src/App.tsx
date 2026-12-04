@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   FolderOpen,
   Import,
+  Palette,
   PanelLeft,
   Plug,
   Plus,
@@ -13,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { HostProfile, SessionInfo, SettingsInfo, apiFetch } from "./api";
+import { THEMES, ThemeId, getTheme } from "./themes";
 import { TerminalPane } from "./components/TerminalPane";
 import { SftpPanel } from "./components/SftpPanel";
 import { AiCopilotPanel } from "./components/AiCopilotPanel";
@@ -28,6 +30,15 @@ export default function App() {
   const [showSidebar, setShowSidebar] = useState(true);
   const [showSftp, setShowSftp] = useState(false);
   const [showAi, setShowAi] = useState(true);
+  const [themeId, setThemeId] = useState<ThemeId>(() => {
+    const saved = localStorage.getItem("aiterm_theme") || "midnight";
+    return getTheme(saved).id;
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", themeId);
+    localStorage.setItem("aiterm_theme", themeId);
+  }, [themeId]);
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     const saved = Number(localStorage.getItem("aiterm_sidebar_width"));
     return saved >= 170 && saved <= 420 ? saved : 245;
@@ -314,6 +325,29 @@ export default function App() {
           >
             <Sparkles size={14} /> AI
           </button>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+            <Palette size={13} color="var(--accent)" />
+            <select
+              value={themeId}
+              onChange={(e) => setThemeId(e.target.value as ThemeId)}
+              title="Color Theme"
+              style={{
+                padding: "3px 6px",
+                fontSize: 11.5,
+                background: "var(--bg-2)",
+                color: "var(--text-1)",
+                border: "1px solid var(--border)",
+                borderRadius: 6,
+                cursor: "pointer",
+              }}
+            >
+              {THEMES.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </div>
           <button
             className="icon-btn"
             onClick={() => {
@@ -439,6 +473,7 @@ export default function App() {
                   key={s.session_id}
                   sessionId={s.session_id}
                   active={activeSessionId === s.session_id}
+                  themeId={themeId}
                   onStatusChange={(connected) => {
                     setSessions((prev) =>
                       prev.map((item) =>

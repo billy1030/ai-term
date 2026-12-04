@@ -3,16 +3,19 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WS_BASE } from "../api";
+import { ThemeId, getTheme } from "../themes";
 
 interface TerminalPaneProps {
   sessionId: string;
   active: boolean;
+  themeId: ThemeId;
   onStatusChange?: (connected: boolean) => void;
 }
 
 export const TerminalPane: React.FC<TerminalPaneProps> = ({
   sessionId,
   active,
+  themeId,
   onStatusChange,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -28,20 +31,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       cursorBlink: true,
       fontSize: 13.5,
       fontFamily: '"JetBrains Mono", "Cascadia Code", "Consolas", monospace',
-      theme: {
-        background: "#0a0e14",
-        foreground: "#e2e8f0",
-        cursor: "#38bdf8",
-        selectionBackground: "rgba(56, 189, 248, 0.3)",
-        black: "#1e293b",
-        red: "#f87171",
-        green: "#4ade80",
-        yellow: "#fbbf24",
-        blue: "#60a5fa",
-        magenta: "#c084fc",
-        cyan: "#22d3ee",
-        white: "#f1f5f9",
-      },
+      theme: getTheme(themeId).xterm,
       scrollback: 5000,
     });
 
@@ -115,6 +105,12 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       term.dispose();
     };
   }, [sessionId]);
+
+  useEffect(() => {
+    if (termRef.current) {
+      termRef.current.options.theme = getTheme(themeId).xterm;
+    }
+  }, [themeId]);
 
   useEffect(() => {
     if (active && fitRef.current && termRef.current) {
