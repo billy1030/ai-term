@@ -12,10 +12,11 @@ Designed for **both Linux/Unix servers and network devices**, reusing the multi-
 
 ## Key Features
 
-- **Multi-Tab SSH Terminal:** Concurrent SSH sessions with draggable split-pane resizers (Hosts sidebar, Terminal ↔ AI Assistant width, SFTP drawer height) and unified dark scrollbars.
+- **Multi-Tab SSH Terminal & Color Themes:** Concurrent SSH sessions with draggable split-pane resizers (Hosts sidebar, Terminal ↔ AI Assistant width, SFTP drawer height), unified scrollbars, and 5 switchable color themes (Midnight Ocean, Tokyo Night, Dracula, Emerald Matrix, Daylight).
 - **Universal Raw SSH Execution:** Sends clean, raw CLI commands with automatic prompt/idle completion detection — works across Linux servers and network device consoles.
 - **Live Screen-Aware AI Assistant:**
   - Sees a clean, ANSI-stripped, secret-redacted view of your live terminal screen and scrollback.
+  - Full GitHub Flavored Markdown (GFM) rendering for headings, lists, inline code, code blocks, and tables.
   - **Execution Plan** checklist for multi-step tasks.
   - Distinct bordered message cards with editable **Command Proposal Cards**, **Copy** button, **Run / Run All / Insert / Cancel** controls, optional **Auto-Run [SAFE]**, and instant **Stop** (`Esc`).
 - **Deterministic Safety Gate & PrivacyGuard:**
