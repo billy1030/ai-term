@@ -1,4 +1,4 @@
-# AI Term (`ai_term`)
+# SSH Terminal with AI Assistance (`AI-Term`)
 
 A desktop SSH terminal with live screen-aware AI assistance, autonomous multi-step execution, deterministic safety gating, and an integrated SFTP file browser.
 
