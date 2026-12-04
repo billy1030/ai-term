@@ -19,7 +19,7 @@ Designed for **both Linux/Unix servers and network devices**, reusing the multi-
 - **Deterministic Safety Gate & PrivacyGuard:**
   - Classifies commands into **`SAFE`**, **`MUTATING`**, and **`HIGH_RISK`** before execution.
   - Automatically redacts API keys, private keys, JWTs, database URIs, and passwords before sending terminal output to any AI provider.
-- **Multi-Provider LLM Support:** Supports Volcengine, NVIDIA NIM, MiniMax, OpenAI, Google Gemini, Anthropic Claude, Ollama, and custom OpenAI-compatible endpoints with automatic fallback.
+- **Multi-Provider LLM Support:** Supports any OpenAI-compatible API endpoint with automatic primary/fallback switching.
 - **Host Manager & SFTP Browser:** Saved host profiles (`~/.ssh/config` import, password/key/agent auth) and an integrated SFTP file browser (browse, upload, download, mkdir, delete).
 
 ---
@@ -35,20 +35,20 @@ AI Term searches for `config.toml` in the following order:
 Example (`config.example.toml`):
 ```toml
 [general]
-default_provider = "volcengine"
-fallback_provider = "nvidia"
+default_provider = "primary"
+fallback_provider = "fallback"
 max_agent_steps = 100
 auto_approve_safe = false
 
-[providers.volcengine]
-base_url = "https://ark.cn-beijing.volces.com/api/plan/v3"
-api_key = "ark-your-key-here"
-model = "deepseek-v4-1-flash-economy-261017"
+[providers.primary]
+base_url = "https://api.example.com/v1"
+api_key = "your-api-key-here"
+model = "your-model-name"
 
-[providers.nvidia]
-base_url = "https://integrate.api.nvidia.com/v1"
-api_key = "nvapi-your-key-here"
-model = "nvidia/nemotron-3.5-lightning-30b-a3b"
+[providers.fallback]
+base_url = "https://fallback-api.example.com/v1"
+api_key = "your-fallback-api-key-here"
+model = "your-fallback-model-name"
 ```
 
 ---
