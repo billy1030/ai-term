@@ -304,7 +304,7 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
       <div className="pane-header">
         <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
           <Sparkles size={14} color="var(--accent)" />
-          AI Copilot
+          AI Assistant
         </span>
         <div style={{ display: "flex", gap: 4 }}>
           <button className="icon-btn" onClick={previewScreen} title="Inspect live screen sent to AI">
@@ -362,7 +362,7 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
       <div className="chat-feed" ref={feedRef}>
         {turns.length === 0 && (
           <div style={{ color: "var(--text-2)", fontSize: 12.5, padding: "12px 4px" }}>
-            AI Copilot can see your active SSH terminal screen and propose or execute commands step-by-step with safety checks.
+            AI Assistant can see your active SSH terminal screen and propose or execute commands step-by-step with safety checks.
           </div>
         )}
 
@@ -381,7 +381,7 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
           return (
           <div key={turn.id} className={`chat-msg ${turn.role}`}>
             <div className="chat-msg-header">
-              <span>{turn.role === "user" ? "You" : "✦ AI Copilot"}</span>
+              <span>{turn.role === "user" ? "You" : "✦ AI Assistant"}</span>
               <span style={{ color: "var(--text-2)", fontWeight: 500 }}>#{idx + 1}</span>
             </div>
             <div className="chat-msg-body">

@@ -321,7 +321,7 @@ export default function App() {
           <button
             className={`icon-btn ${showAi ? "active" : ""}`}
             onClick={() => setShowAi((v) => !v)}
-            title="Toggle AI Copilot Panel"
+            title="Toggle AI Assistant Panel"
           >
             <Sparkles size={14} /> AI
           </button>
@@ -455,7 +455,7 @@ export default function App() {
                 <TerminalIcon size={44} color="var(--accent)" />
                 <h2 style={{ margin: 0, color: "var(--text-0)" }}>AI SSH Terminal</h2>
                 <p style={{ margin: 0, maxWidth: 420 }}>
-                  Connect to any Linux server via SSH. AI Copilot sees your live terminal screen,
+                  Connect to any Linux server via SSH. AI Assistant sees your live terminal screen,
                   classifies command risk, and can execute multi-step diagnostics with your approval.
                 </p>
                 <div style={{ display: "flex", gap: 10, marginTop: 6 }}>
@@ -506,7 +506,7 @@ export default function App() {
             <div
               className={`resizer-v ${draggingPane === "ai" ? "dragging" : ""}`}
               onMouseDown={(e) => startResize("ai", e)}
-              title="Drag to resize Terminal / AI Copilot width"
+              title="Drag to resize Terminal / AI Assistant width"
             />
             <div style={{ width: aiWidth, flexShrink: 0, height: "100%" }}>
               <AiCopilotPanel

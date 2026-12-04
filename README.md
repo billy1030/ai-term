@@ -12,9 +12,9 @@ Designed for **both Linux/Unix servers and network devices**, reusing the multi-
 
 ## Key Features
 
-- **Multi-Tab SSH Terminal:** Concurrent SSH sessions with draggable split-pane resizers (Hosts sidebar, Terminal ↔ AI Copilot width, SFTP drawer height) and unified dark scrollbars.
+- **Multi-Tab SSH Terminal:** Concurrent SSH sessions with draggable split-pane resizers (Hosts sidebar, Terminal ↔ AI Assistant width, SFTP drawer height) and unified dark scrollbars.
 - **Universal Raw SSH Execution:** Sends clean, raw CLI commands with automatic prompt/idle completion detection — works across Linux servers and network device consoles.
-- **Live Screen-Aware AI Copilot:**
+- **Live Screen-Aware AI Assistant:**
   - Sees a clean, ANSI-stripped, secret-redacted view of your live terminal screen and scrollback.
   - **Execution Plan** checklist for multi-step tasks.
   - Distinct bordered message cards with editable **Command Proposal Cards**, **Copy** button, **Run / Run All / Insert / Cancel** controls, optional **Auto-Run [SAFE]**, and instant **Stop** (`Esc`).
