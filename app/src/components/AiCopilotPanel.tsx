@@ -20,6 +20,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  X,
   XCircle,
 } from "lucide-react";
 import {
@@ -27,6 +28,7 @@ import {
   CommandProposalItem,
   PlanItem,
   SettingsInfo,
+  SkillMetadata,
   WS_BASE,
   apiFetch,
 } from "../api";
@@ -99,6 +101,65 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
   const [screenPreview, setScreenPreview] = useState<string | null>(null);
   const [showLearnModal, setShowLearnModal] = useState(false);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
+  const [availableSkills, setAvailableSkills] = useState<SkillMetadata[]>([]);
+  const [showSlashMenu, setShowSlashMenu] = useState(false);
+  const [slashFilter, setSlashFilter] = useState("");
+  const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
+  const [selectedSkillBadge, setSelectedSkillBadge] = useState<SkillMetadata | null>(null);
+  const slashMenuRef = useRef<HTMLDivElement | null>(null);
+  const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const loadWorkspaceSkills = async (ws: string) => {
+    try {
+      const res = await apiFetch<{ skills: SkillMetadata[] }>(
+        `/api/workspaces/${encodeURIComponent(ws)}/skills`
+      );
+      const enabled = (res.skills || []).filter((s) => !s.disabled);
+      // Show workspace-specific skills first, then global skills
+      enabled.sort((a, b) => {
+        if (a.scope !== b.scope) return a.scope === "workspace" ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+      setAvailableSkills(enabled);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    loadWorkspaceSkills(workspace);
+    setSelectedSkillBadge(null);
+  }, [workspace]);
+
+  useEffect(() => {
+    if (!showSlashMenu) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (slashMenuRef.current && !slashMenuRef.current.contains(e.target as Node)) {
+        setShowSlashMenu(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [showSlashMenu]);
+
+  const filteredSlashSkills = availableSkills.filter((s) => {
+    const q = slashFilter.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      s.name.toLowerCase().includes(q) ||
+      (s.description || "").toLowerCase().includes(q) ||
+      (s.triggers || []).some((t) => t.toLowerCase().includes(q))
+    );
+  });
+
+  const handleSelectSlashSkill = (skill: SkillMetadata) => {
+    setSelectedSkillBadge(skill);
+    setShowSlashMenu(false);
+    setSlashFilter("");
+    setSlashSelectedIndex(0);
+    setInput((prev) => prev.replace(/^\/\S*\s*/, ""));
+    setTimeout(() => chatInputRef.current?.focus(), 30);
+  };
 
   const copyCommand = async (id: string, text: string) => {
     try {
@@ -270,13 +331,23 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
   };
 
   const sendMessage = (text?: string) => {
-    const content = (text ?? input).trim();
+    const raw = (text ?? input).trim();
+    const badge = text === undefined ? selectedSkillBadge : null;
+    const content = badge
+      ? raw
+        ? `/${badge.name} ${raw}`
+        : `/${badge.name}`
+      : raw;
     if (!content || running || wsRef.current?.readyState !== WebSocket.OPEN) return;
     setTurns((prev) => [
       ...prev,
       { id: `usr-${Date.now()}`, role: "user", content },
     ]);
-    setInput("");
+    if (text === undefined) {
+      setInput("");
+      setSelectedSkillBadge(null);
+      setShowSlashMenu(false);
+    }
     setRunning(true);
     wsRef.current.send(
       JSON.stringify({
@@ -763,24 +834,218 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
         </div>
       )}
 
-      <div className="chat-input-bar">
-        <textarea
-          placeholder="Ask AI about this terminal or give a multi-step goal... (Enter to send)"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape" && running) {
-              e.preventDefault();
-              wsRef.current?.send(JSON.stringify({ type: "stop" }));
-              setRunning(false);
-              return;
-            }
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              sendMessage();
-            }
-          }}
-        />
+      <div style={{ position: "relative" }} ref={slashMenuRef}>
+        {showSlashMenu && (
+          <div
+            style={{
+              position: "absolute",
+              left: 10,
+              right: 10,
+              bottom: "calc(100% + 4px)",
+              maxHeight: 240,
+              overflowY: "auto",
+              background: "var(--bg-1)",
+              border: "1px solid var(--accent)",
+              borderRadius: 8,
+              padding: 6,
+              boxShadow: "0 -6px 20px rgba(0, 0, 0, 0.45)",
+              zIndex: 150,
+              display: "flex",
+              flexDirection: "column",
+              gap: 3,
+            }}
+          >
+            <div
+              style={{
+                fontSize: 10.5,
+                fontWeight: 600,
+                color: "var(--text-2)",
+                padding: "2px 6px 4px",
+                borderBottom: "1px solid var(--border)",
+                display: "flex",
+                justifyContent: "space-between",
+              }}
+            >
+              <span>Skills ({workspace})</span>
+              <span>↑↓ navigate · Enter/Tab select · Esc close</span>
+            </div>
+            {filteredSlashSkills.length === 0 ? (
+              <div style={{ padding: "8px 6px", fontSize: 12, color: "var(--text-2)" }}>
+                No matching skills for <code>/{slashFilter}</code>
+              </div>
+            ) : (
+              filteredSlashSkills.map((skill, idx) => {
+                const isSelected = idx === slashSelectedIndex;
+                return (
+                  <div
+                    key={`${skill.scope}-${skill.name}`}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      handleSelectSlashSkill(skill);
+                    }}
+                    onMouseEnter={() => setSlashSelectedIndex(idx)}
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 2,
+                      padding: "6px 8px",
+                      borderRadius: 6,
+                      cursor: "pointer",
+                      background: isSelected ? "rgba(56, 189, 248, 0.16)" : "transparent",
+                      border: isSelected
+                        ? "1px solid rgba(56, 189, 248, 0.4)"
+                        : "1px solid transparent",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                      <span style={{ fontWeight: 600, fontSize: 12.5, color: "var(--accent)", fontFamily: "var(--font-mono)" }}>
+                        /{skill.name}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 10,
+                          padding: "1px 6px",
+                          borderRadius: 999,
+                          background: "var(--bg-3)",
+                          color: "var(--text-2)",
+                        }}
+                      >
+                        {skill.scope}
+                      </span>
+                    </div>
+                    {skill.description && (
+                      <div
+                        style={{
+                          fontSize: 11.5,
+                          color: "var(--text-1)",
+                          whiteSpace: "nowrap",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                        }}
+                      >
+                        {skill.description}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+
+        {selectedSkillBadge && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "5px 10px 0",
+              background: "var(--bg-1)",
+              borderTop: "1px solid var(--border)",
+            }}
+          >
+            <span
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 5,
+                padding: "2px 8px",
+                borderRadius: 999,
+                fontSize: 11.5,
+                fontWeight: 600,
+                fontFamily: "var(--font-mono)",
+                background: "rgba(56, 189, 248, 0.16)",
+                border: "1px solid var(--accent)",
+                color: "var(--accent)",
+              }}
+            >
+              /{selectedSkillBadge.name}
+              <button
+                onClick={() => setSelectedSkillBadge(null)}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  color: "var(--text-1)",
+                  padding: 0,
+                }}
+                title="Remove skill"
+              >
+                <X size={11} />
+              </button>
+            </span>
+            <span style={{ fontSize: 11, color: "var(--text-2)" }}>
+              Type details or press Enter to run
+            </span>
+          </div>
+        )}
+
+        <div className="chat-input-bar" style={selectedSkillBadge ? { borderTop: "none" } : undefined}>
+          <textarea
+            ref={chatInputRef}
+            placeholder="Ask AI or type / to wake up a skill... (Enter to send)"
+            value={input}
+            onChange={(e) => {
+              const val = e.target.value;
+              setInput(val);
+              if (val.startsWith("/") && !/\s/.test(val)) {
+                if (availableSkills.length === 0) {
+                  loadWorkspaceSkills(workspace);
+                }
+                setShowSlashMenu(true);
+                setSlashFilter(val.slice(1));
+                setSlashSelectedIndex(0);
+              } else if (showSlashMenu) {
+                setShowSlashMenu(false);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (showSlashMenu) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setSlashSelectedIndex((prev) =>
+                    filteredSlashSkills.length ? (prev + 1) % filteredSlashSkills.length : 0
+                  );
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setSlashSelectedIndex((prev) =>
+                    filteredSlashSkills.length
+                      ? (prev - 1 + filteredSlashSkills.length) % filteredSlashSkills.length
+                      : 0
+                  );
+                  return;
+                }
+                if ((e.key === "Enter" || e.key === "Tab") && filteredSlashSkills.length > 0) {
+                  e.preventDefault();
+                  const chosen =
+                    filteredSlashSkills[Math.min(slashSelectedIndex, filteredSlashSkills.length - 1)];
+                  if (chosen) handleSelectSlashSkill(chosen);
+                  return;
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setShowSlashMenu(false);
+                  return;
+                }
+              }
+              if (e.key === "Backspace" && !input && selectedSkillBadge) {
+                e.preventDefault();
+                setSelectedSkillBadge(null);
+                return;
+              }
+              if (e.key === "Escape" && running) {
+                e.preventDefault();
+                wsRef.current?.send(JSON.stringify({ type: "stop" }));
+                setRunning(false);
+                return;
+              }
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                sendMessage();
+              }
+            }}
+          />
         <button
           className="btn-primary"
           style={{
@@ -827,11 +1092,12 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
             className="btn-primary"
             style={{ height: 40 }}
             onClick={() => sendMessage()}
-            disabled={!input.trim()}
+            disabled={!input.trim() && !selectedSkillBadge}
           >
             <Send size={14} />
           </button>
         )}
+        </div>
       </div>
 
       {screenPreview !== null && (

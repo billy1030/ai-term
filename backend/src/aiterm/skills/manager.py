@@ -222,9 +222,12 @@ class SkillManager:
 
         for s in enabled:
             trig_hint = f" (triggers: {', '.join(s.triggers)})" if s.triggers else ""
-            catalog_lines.append(f"- **@{s.name}** [{s.scope}]: {s.description or 'Reusable skill'}{trig_hint}")
+            catalog_lines.append(f"- **/{s.name}** (or @{s.name}) [{s.scope}]: {s.description or 'Reusable skill'}{trig_hint}")
 
-            is_mentioned = f"@{s.name.lower()}" in msg_lower
+            name_esc = re.escape(s.name.lower())
+            is_mentioned = bool(
+                re.search(rf"(?:^|[\s(])[@/]{name_esc}(?:$|[\s,.;:!?)\]])", msg_lower)
+            )
             is_triggered = any(t.lower() in msg_lower for t in s.triggers if len(t.strip()) >= 3)
             if is_mentioned or is_triggered:
                 content = self.get_skill_content(s.name, workspace)

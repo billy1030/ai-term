@@ -148,6 +148,8 @@ def test_workspaces_skills_and_mcp_scoping(tmp_path: Path):
     assert "health-check" in ruckus_skills
     assert ruckus_skills["health-check"].scope == "workspace"
     assert "Ruckus body" in skill_mgr.build_skills_prompt("workspace-ruckus", "run health check")
+    assert "Ruckus body" in skill_mgr.build_skills_prompt("workspace-ruckus", "/health-check now")
+    assert "Ruckus body" in skill_mgr.build_skills_prompt("workspace-ruckus", "@health-check")
 
     # Toggle disabled
     skill_mgr.toggle_skill("health-check", enabled=False, workspace="workspace-ruckus")
