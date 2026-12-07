@@ -388,11 +388,22 @@ export default function App() {
           </div>
           <button
             className="icon-btn"
-            onClick={() => {
+            onClick={async () => {
               setProviderTestResult(null);
               setShowSettingsModal(true);
+              try {
+                const fresh = await apiFetch<SettingsInfo>("/api/settings");
+                setSettings(fresh);
+                if (fresh.providers.length && !fresh.providers.includes(selectedProvider)) {
+                  setSelectedProvider(fresh.default_provider);
+                  setSelectedModel(fresh.model);
+                }
+              } catch {
+                // keep existing settings
+              }
             }}
             title="AI Provider Settings"
+            data-tooltip="AI Provider Settings"
           >
             <Settings size={14} />
           </button>
@@ -423,6 +434,7 @@ export default function App() {
                   className="icon-btn"
                   onClick={handleImportSshConfig}
                   title="Import ~/.ssh/config"
+                  data-tooltip="Import ~/.ssh/config"
                 >
                   <Import size={13} />
                 </button>
@@ -430,6 +442,7 @@ export default function App() {
                   className="icon-btn"
                   onClick={() => setHostModalInitial({})}
                   title="Add Host"
+                  data-tooltip="Add new SSH host"
                 >
                   <Plus size={14} />
                 </button>
@@ -679,9 +692,16 @@ export default function App() {
                 <label>Active Provider</label>
                 <select
                   value={selectedProvider}
-                  onChange={(e) => setSelectedProvider(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setSelectedProvider(next);
+                    const nextModel = settings?.provider_models?.[next];
+                    if (nextModel !== undefined) {
+                      setSelectedModel(nextModel);
+                    }
+                  }}
                 >
-                  {(settings?.providers || ["ollama", "minimax", "openai", "gemini", "anthropic"]).map(
+                  {(settings?.providers?.length ? settings.providers : [selectedProvider].filter(Boolean)).map(
                     (p) => (
                       <option key={p} value={p}>
                         {p}

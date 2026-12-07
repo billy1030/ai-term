@@ -84,6 +84,7 @@ export interface SettingsInfo {
   max_agent_steps: number;
   fallback_provider?: string | null;
   providers: string[];
+  provider_models?: Record<string, string>;
 }
 
 export interface PlanItem {

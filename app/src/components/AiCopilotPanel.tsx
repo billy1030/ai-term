@@ -97,6 +97,7 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [screenPreview, setScreenPreview] = useState<string | null>(null);
   const [showLearnModal, setShowLearnModal] = useState(false);
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
 
   const copyCommand = async (id: string, text: string) => {
     try {
@@ -340,7 +341,7 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
     }
   };
 
-  const exportMarkdown = () => {
+  const exportMarkdown = async () => {
     const lines: string[] = [];
     const now = new Date();
     const stamp = now.toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -403,15 +404,32 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
       }
     });
 
-    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `ai-assistant-${stamp}.md`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    const filename = `ai-assistant-${stamp}.md`;
+    const markdown = lines.join("\n");
+    try {
+      const res = await apiFetch<{ saved: boolean; path: string; filename: string }>(
+        "/api/export/markdown",
+        {
+          method: "POST",
+          body: JSON.stringify({ filename, content: markdown }),
+        }
+      );
+      setExportStatus(`Saved to ${res.path}`);
+      setTimeout(() => setExportStatus(null), 5000);
+    } catch {
+      // Fallback for plain browser mode
+      const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setExportStatus(`Downloaded ${filename}`);
+      setTimeout(() => setExportStatus(null), 4000);
+    }
   };
 
   return (
@@ -426,10 +444,16 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
             className="icon-btn"
             onClick={() => setShowLearnModal(true)}
             title="Learn Skill from this conversation"
+            data-tooltip="Learn Skill from chat"
           >
             <GraduationCap size={14} color="var(--accent)" />
           </button>
-          <button className="icon-btn" onClick={previewScreen} title="Inspect live screen sent to AI">
+          <button
+            className="icon-btn"
+            onClick={previewScreen}
+            title="Inspect live screen sent to AI"
+            data-tooltip="Inspect live screen sent to AI"
+          >
             <Eye size={13} />
           </button>
           <button
@@ -437,6 +461,7 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
             onClick={exportMarkdown}
             disabled={turns.length === 0}
             title="Export conversation to Markdown (.md)"
+            data-tooltip="Export chat to Markdown (.md)"
           >
             <Download size={13} />
           </button>
@@ -444,11 +469,27 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
             className="icon-btn"
             onClick={() => wsRef.current?.send(JSON.stringify({ type: "clear" }))}
             title="Clear chat history"
+            data-tooltip="Clear chat history"
           >
             <Trash2 size={13} />
           </button>
         </div>
       </div>
+
+      {exportStatus && (
+        <div
+          style={{
+            padding: "5px 10px",
+            fontSize: 11.5,
+            background: "rgba(16, 185, 129, 0.14)",
+            borderBottom: "1px solid var(--green)",
+            color: "var(--green)",
+            wordBreak: "break-all",
+          }}
+        >
+          ✓ {exportStatus}
+        </div>
+      )}
 
       <div className="ai-controls">
         <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
@@ -457,6 +498,8 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
             style={{ padding: "2px 4px" }}
             onClick={onOpenWorkspaceManager}
             title="Manage Workspaces, System Prompts, Skills & MCP"
+            data-tooltip="Manage Workspaces, Prompts & Skills"
+            data-tooltip-align="left"
           >
             <Layers size={13} color="var(--accent)" />
           </button>

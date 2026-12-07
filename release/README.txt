@@ -1,16 +1,16 @@
-AI Term — Standalone Release (Windows x64)
-==========================================
+AI Term — Single-Executable Release (Windows x64)
+=================================================
 
 Files in this folder:
-  - ai-term.exe           Tauri v2 desktop app (embedded React + xterm.js UI)
-  - aiterm-backend.exe    Standalone AsyncSSH + VT100 screen mirror + SFTP + AI engine
-  - config.example.toml   Sample AI provider configuration (compatible with aishell)
+  - ai-term.exe           All-in-one desktop app (UI + embedded SSH/SFTP/AI backend)
+  - config.example.toml   Sample AI provider configuration
 
 Quick Start:
-  1. Place your config.toml in one of these locations (checked in order):
+  1. Copy config.example.toml to config.toml and add your API key (checked in order):
        a) ./config.toml  (right next to ai-term.exe in this folder)
        b) %USERPROFILE%\.config\aiterm\config.toml
        c) %USERPROFILE%\.config\aishell\config.toml  (automatically reused!)
   2. Double-click ai-term.exe.
-     It automatically starts aiterm-backend.exe in the background on 127.0.0.1:18765
-     and shuts it down cleanly when you close the window.
+     On first launch, it extracts the embedded backend once into
+     %LOCALAPPDATA%\ai-term\bin\, starts it silently on 127.0.0.1:18765,
+     and shuts down the full backend process tree cleanly when you close the window.

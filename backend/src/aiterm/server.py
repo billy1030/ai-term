@@ -79,16 +79,33 @@ async def health() -> Dict[str, Any]:
 async def read_settings() -> Dict[str, Any]:
     settings = get_settings()
     active_provider = settings.general.default_provider
+    fallback_provider = settings.general.fallback_provider
     provider_cfg = settings.providers.get_provider_config(active_provider)
     resolved_model = provider_cfg.model or settings.general.model
+    configured = settings.providers.list_configured_providers(
+        default_provider=active_provider,
+        fallback_provider=fallback_provider,
+    )
+    provider_models: Dict[str, str] = {}
+    for p in configured:
+        pcfg = settings.providers.get_provider_config(p)
+        if pcfg.model:
+            provider_models[p] = pcfg.model
+        elif fallback_provider and p == fallback_provider.lower() and settings.general.fallback_model:
+            provider_models[p] = settings.general.fallback_model
+        elif p == active_provider.lower():
+            provider_models[p] = settings.general.model
+        else:
+            provider_models[p] = ""
     return {
         "config_path": str(get_default_config_path()),
         "default_provider": active_provider,
         "model": resolved_model,
         "auto_approve_safe": settings.general.auto_approve_safe,
         "max_agent_steps": settings.general.max_agent_steps,
-        "fallback_provider": settings.general.fallback_provider,
-        "providers": settings.providers.list_configured_providers(),
+        "fallback_provider": fallback_provider,
+        "providers": configured,
+        "provider_models": provider_models,
     }
 
 
@@ -159,6 +176,15 @@ async def connect_session(req: ConnectRequest) -> Dict[str, Any]:
         return {"session": session.info().model_dump()}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"SSH connection failed: {exc}") from exc
+
+
+@app.post("/api/sessions/{session_id}/reconnect")
+async def reconnect_session(session_id: str) -> Dict[str, Any]:
+    try:
+        session = await ssh_manager.reconnect(session_id)
+        return {"session": session.info().model_dump()}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"SSH reconnect failed: {exc}") from exc
 
 
 @app.delete("/api/sessions/{session_id}")
@@ -517,6 +543,42 @@ async def ws_ssh(websocket: WebSocket, session_id: str) -> None:
     finally:
         outbound_task.cancel()
         session.unsubscribe(queue)
+
+
+@app.post("/api/sessions/{session_id}/sftp/save-local")
+async def sftp_save_local(session_id: str, req: SftpPathRequest) -> Dict[str, Any]:
+    session = ssh_manager.get(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    try:
+        data = await session.sftp_read_bytes(req.path)
+        safe_name = Path(req.path).name or "download.bin"
+        downloads_dir = Path.home() / "Downloads"
+        if not downloads_dir.is_dir():
+            downloads_dir = Path.home()
+        target = downloads_dir / safe_name
+        target.write_bytes(data)
+        return {"saved": True, "path": str(target), "filename": safe_name}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"SFTP download failed: {exc}") from exc
+
+
+class ExportMarkdownRequest(BaseModel):
+    filename: str
+    content: str
+
+
+@app.post("/api/export/markdown")
+async def export_markdown_file(req: ExportMarkdownRequest) -> Dict[str, Any]:
+    safe_name = Path(req.filename).name or "ai-assistant.md"
+    if not safe_name.endswith(".md"):
+        safe_name += ".md"
+    downloads_dir = Path.home() / "Downloads"
+    if not downloads_dir.is_dir():
+        downloads_dir = Path.home()
+    target = downloads_dir / safe_name
+    target.write_text(req.content, encoding="utf-8")
+    return {"saved": True, "path": str(target), "filename": safe_name}
 
 
 # ---------------------------------------------------------------------------

@@ -151,14 +151,36 @@ class ProvidersConfig(BaseModel):
                 return raw
         return ProviderConfig()
 
-    def list_configured_providers(self) -> List[str]:
-        """Return names of all standard + custom providers."""
-        names = ["ollama", "minimax", "openai", "gemini", "anthropic"]
+    def list_configured_providers(
+        self,
+        default_provider: Optional[str] = None,
+        fallback_provider: Optional[str] = None,
+    ) -> List[str]:
+        """Return only providers actually configured in config.toml (plus default/fallback)."""
+        names: List[str] = []
+
+        def _add(name: Optional[str]) -> None:
+            if not name:
+                return
+            key = name.strip().lower()
+            if key and key not in names:
+                names.append(key)
+
+        _add(default_provider)
+        _add(fallback_provider)
+
+        # Custom providers defined in [providers.<name>]
         extra = getattr(self, "__pydantic_extra__", {}) or {}
         for k in extra:
-            if k.lower() not in names:
-                names.append(k.lower())
-        return names
+            _add(k)
+
+        # Built-in providers only if explicitly configured with an api_key or model
+        for builtin in ("ollama", "minimax", "openai", "gemini", "anthropic"):
+            cfg = getattr(self, builtin, None)
+            if isinstance(cfg, ProviderConfig) and (cfg.api_key or cfg.model):
+                _add(builtin)
+
+        return names or ["ollama"]
 
 
 class AitermSettings(BaseSettings):

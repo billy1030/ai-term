@@ -27,6 +27,7 @@ export const SftpPanel: React.FC<SftpPanelProps> = ({ sessionId }) => {
   const [entries, setEntries] = useState<SftpEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [downloadStatus, setDownloadStatus] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadDir = async (targetPath: string) => {
@@ -99,6 +100,23 @@ export const SftpPanel: React.FC<SftpPanelProps> = ({ sessionId }) => {
     }
   };
 
+  const handleDownload = async (entry: SftpEntry) => {
+    setError(null);
+    try {
+      const res = await apiFetch<{ saved: boolean; path: string }>(
+        `/api/sessions/${sessionId}/sftp/save-local`,
+        {
+          method: "POST",
+          body: JSON.stringify({ path: entry.path, is_dir: false }),
+        }
+      );
+      setDownloadStatus(`Saved to ${res.path}`);
+      setTimeout(() => setDownloadStatus(null), 5000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handleDelete = async (entry: SftpEntry) => {
     if (!window.confirm(`Delete ${entry.is_dir ? "directory" : "file"} "${entry.name}"?`)) return;
     try {
@@ -148,6 +166,19 @@ export const SftpPanel: React.FC<SftpPanelProps> = ({ sessionId }) => {
         />
       </div>
 
+      {downloadStatus && (
+        <div
+          style={{
+            padding: "4px 10px",
+            fontSize: 11.5,
+            background: "rgba(16, 185, 129, 0.14)",
+            borderBottom: "1px solid var(--green)",
+            color: "var(--green)",
+          }}
+        >
+          ✓ {downloadStatus}
+        </div>
+      )}
       {error && (
         <div style={{ padding: "6px 10px", color: "#f87171", fontSize: 12 }}>{error}</div>
       )}
@@ -203,21 +234,20 @@ export const SftpPanel: React.FC<SftpPanelProps> = ({ sessionId }) => {
                   <td>
                     <div style={{ display: "flex", gap: 4 }}>
                       {!entry.is_dir && (
-                        <a
+                        <button
                           className="icon-btn"
-                          href={`${API_BASE}/api/sessions/${sessionId}/sftp/download?path=${encodeURIComponent(
-                            entry.path
-                          )}`}
-                          download={entry.name}
-                          title="Download"
+                          onClick={() => handleDownload(entry)}
+                          title="Download to Downloads folder"
+                          data-tooltip="Download to Downloads"
                         >
                           <Download size={13} />
-                        </a>
+                        </button>
                       )}
                       <button
                         className="icon-btn"
                         onClick={() => handleDelete(entry)}
                         title="Delete"
+                        data-tooltip="Delete"
                         style={{ color: "#f87171" }}
                       >
                         <Trash2 size={13} />

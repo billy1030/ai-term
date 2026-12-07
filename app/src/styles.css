@@ -261,14 +261,48 @@ textarea:focus {
   transition: background 0.15s;
 }
 
-.icon-btn:hover {
+.icon-btn:hover:not(:disabled) {
   background: var(--bg-3);
   color: var(--text-0);
+}
+
+.icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .icon-btn.active {
   background: rgba(56, 189, 248, 0.15);
   color: var(--accent);
+}
+
+.icon-btn[data-tooltip] {
+  position: relative;
+}
+
+.icon-btn[data-tooltip]:hover::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  white-space: nowrap;
+  background: var(--bg-0);
+  color: var(--text-0);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  z-index: 200;
+  pointer-events: none;
+}
+
+.icon-btn[data-tooltip-align="left"]:hover::after {
+  right: auto;
+  left: 0;
 }
 
 .btn-primary {

@@ -75,6 +75,7 @@ class SSHSession:
         self.username = username
         self.conn = conn
         self.process = process
+        self._connect_req: Optional[ConnectRequest] = None
         self.created_at = time.time()
         self.connected = True
 
@@ -287,6 +288,7 @@ class SSHSession:
         self.connected = False
         if self._reader_task:
             self._reader_task.cancel()
+            self._reader_task = None
         if self._sftp:
             try:
                 self._sftp.exit()
@@ -311,13 +313,14 @@ class SSHSessionManager:
     def __init__(self) -> None:
         self._sessions: Dict[str, SSHSession] = {}
 
-    async def connect(self, req: ConnectRequest) -> SSHSession:
-        session_id = uuid.uuid4().hex[:12]
+    async def _open_connection(
+        self, req: ConnectRequest, cols: int, rows: int
+    ) -> Tuple[asyncssh.SSHClientConnection, asyncssh.SSHClientProcess[str]]:
         connect_kwargs: Dict[str, Any] = {
             "host": req.host,
             "port": req.port,
             "username": req.username,
-            "known_hosts": None,  # Allow first-time connection without blocking on TTY prompt
+            "known_hosts": None,
             "connect_timeout": 15,
         }
 
@@ -331,17 +334,21 @@ class SSHSessionManager:
             if req.passphrase:
                 connect_kwargs["passphrase"] = req.passphrase
         else:
-            # agent / default keys
             if req.password:
                 connect_kwargs["password"] = req.password
 
         conn = await asyncssh.connect(**connect_kwargs)
         process = await conn.create_process(
             term_type="xterm-256color",
-            term_size=(req.cols, req.rows),
+            term_size=(cols, rows),
             encoding="utf-8",
             errors="replace",
         )
+        return conn, process
+
+    async def connect(self, req: ConnectRequest) -> SSHSession:
+        session_id = uuid.uuid4().hex[:12]
+        conn, process = await self._open_connection(req, req.cols, req.rows)
 
         label = req.name or f"{req.username}@{req.host}"
         session = SSHSession(
@@ -355,8 +362,25 @@ class SSHSessionManager:
             cols=req.cols,
             rows=req.rows,
         )
+        session._connect_req = req
         session.start_reading()
         self._sessions[session_id] = session
+        return session
+
+    async def reconnect(self, session_id: str) -> SSHSession:
+        """Reconnect an existing SSH session in-place, preserving session_id and AI chat history."""
+        session = self._sessions.get(session_id)
+        if not session or not session._connect_req:
+            raise ValueError("Session not found or cannot be reconnected.")
+
+        await session.close()
+        conn, process = await self._open_connection(
+            session._connect_req, session.screen.cols, session.screen.rows
+        )
+        session.conn = conn
+        session.process = process
+        session.connected = True
+        session.start_reading()
         return session
 
     def get(self, session_id: str) -> Optional[SSHSession]:
