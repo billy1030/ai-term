@@ -453,6 +453,8 @@ textarea:focus {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
+  overflow: hidden;
   background: var(--term-bg);
 }
 
@@ -460,11 +462,15 @@ textarea:focus {
   flex: 1;
   position: relative;
   min-height: 0;
+  overflow: hidden;
 }
 
 .terminal-container {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
   padding: 6px 0 6px 8px;
 }
 
@@ -483,11 +489,14 @@ textarea:focus {
 /* SFTP Drawer */
 .sftp-drawer {
   height: 100%;
+  position: relative;
+  z-index: 2;
   background: var(--bg-1);
   border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
+  overflow: hidden;
 }
 
 .sftp-toolbar {

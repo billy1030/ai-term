@@ -222,7 +222,11 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
           </button>
         </div>
       )}
-      <div className="terminal-container" ref={containerRef} style={{ position: "relative", flex: 1 }} />
+      <div
+        className="terminal-container"
+        ref={containerRef}
+        style={{ position: "relative", flex: 1, minHeight: 0, overflow: "hidden" }}
+      />
     </div>
   );
 };
