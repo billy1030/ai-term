@@ -99,6 +99,21 @@ journalctl -u nginx -n 30 --no-pager
     assert proposals[0].command == "journalctl -u nginx -n 30 --no-pager"
     assert proposals[0].risk_tier == "safe"
 
+    multi_reply = """
+Read source policy:
+```bash host=PaloAlto
+show config running security-policy
+```
+Apply to destination:
+```bash host="Huawei-FW"
+display security-policy rule all
+```
+"""
+    multi_props = extract_bash_commands(multi_reply)
+    assert len(multi_props) == 2
+    assert multi_props[0].target_host == "PaloAlto"
+    assert multi_props[1].target_host == "Huawei-FW"
+
 
 def test_fastapi_health_and_settings():
     client = TestClient(app)

@@ -102,6 +102,8 @@ export interface CommandProposalItem {
   status: "pending" | "running" | "done" | "cancelled" | "inserted";
   exit_code?: number | null;
   output?: string;
+  target_session_id?: string;
+  target_host?: string;
 }
 
 export interface ChatTurn {

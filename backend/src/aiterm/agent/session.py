@@ -28,9 +28,15 @@ EventSender = Callable[[Dict[str, Any]], Awaitable[None]]
 
 
 class ApprovalDecision:
-    def __init__(self, action: str, command: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        action: str,
+        command: Optional[str] = None,
+        target_session_id: Optional[str] = None,
+    ) -> None:
         self.action = action  # run | run_all | insert | cancel
         self.command = command
+        self.target_session_id = target_session_id
 
 
 class AgentSession:
@@ -55,6 +61,7 @@ class AgentSession:
         self._pending_approvals: Dict[str, asyncio.Future[ApprovalDecision]] = {}
         self._cancel_requested = False
         self._running_command = False
+        self._running_session: Optional[SSHSession] = None
 
     def clear(self) -> None:
         self.messages.clear()
@@ -65,18 +72,54 @@ class AgentSession:
             if not fut.done():
                 fut.set_result(ApprovalDecision("cancel"))
 
-    def resolve_approval(self, proposal_id: str, action: str, command: Optional[str] = None) -> bool:
+    def resolve_approval(
+        self,
+        proposal_id: str,
+        action: str,
+        command: Optional[str] = None,
+        target_session_id: Optional[str] = None,
+    ) -> bool:
         fut = self._pending_approvals.get(proposal_id)
         if fut and not fut.done():
-            fut.set_result(ApprovalDecision(action=action, command=command))
+            fut.set_result(
+                ApprovalDecision(
+                    action=action,
+                    command=command,
+                    target_session_id=target_session_id,
+                )
+            )
             return True
         return False
+
+    @staticmethod
+    def _resolve_target_session(
+        target_hint: Optional[str],
+        primary: SSHSession,
+        all_sessions: List[SSHSession],
+    ) -> SSHSession:
+        if not target_hint or len(all_sessions) <= 1:
+            return primary
+        needle = target_hint.strip().lower()
+        for s in all_sessions:
+            if needle in (
+                s.name.lower(),
+                s.host.lower(),
+                s.session_id.lower(),
+                f"{s.username}@{s.host}".lower(),
+            ):
+                return s
+        # Partial match on tab name if unambiguous
+        matches = [s for s in all_sessions if needle in s.name.lower()]
+        if len(matches) == 1:
+            return matches[0]
+        return primary
 
     async def _build_system_prompt(
         self,
         ssh_session: SSHSession,
         workspace: str = "global",
         user_message: str = "",
+        linked_sessions: Optional[List[SSHSession]] = None,
     ) -> str:
         base = SYSTEM_PROMPT_SSH_AGENT
         if self.settings.general.system_prompt:
@@ -99,8 +142,28 @@ class AgentSession:
                 pass
         base += (
             f"\n\nACTIVE WORKSPACE: {workspace}"
-            f"\nACTIVE SSH TARGET: {ssh_session.username}@{ssh_session.host}:{ssh_session.port} (tab: {ssh_session.name})"
+            f"\nPRIMARY SSH TARGET: {ssh_session.username}@{ssh_session.host}:{ssh_session.port} (tab: {ssh_session.name})"
         )
+        all_targets = [ssh_session] + [
+            s for s in (linked_sessions or []) if s.session_id != ssh_session.session_id
+        ]
+        if len(all_targets) > 1:
+            lines = [
+                "\n\nMULTI-HOST MODE ENABLED — LINKED SSH TARGETS:",
+                "You can inspect screens from ALL linked hosts below and target commands to ANY of them.",
+                "To target a specific host, ALWAYS put `host=<tab_name>` on the bash code fence line, e.g.:",
+                '  ```bash host=' + all_targets[0].name,
+                '  ```bash host=' + all_targets[1].name,
+                "If `host=` is omitted, the command runs on the primary host.",
+                "Connected hosts:",
+            ]
+            for idx, s in enumerate(all_targets):
+                role = "primary" if idx == 0 else "linked"
+                status = "connected" if s.connected else "disconnected"
+                lines.append(
+                    f"- **{s.name}** ({role}, {status}): `{s.username}@{s.host}:{s.port}`"
+                )
+            base += "\n".join(lines)
         return base
 
     def _resolve_provider(
@@ -163,6 +226,7 @@ class AgentSession:
         model_override: Optional[str] = None,
         include_screen: bool = True,
         workspace: str = "global",
+        linked_sessions: Optional[List[SSHSession]] = None,
     ) -> None:
         self._cancel_requested = False
         self.settings = get_settings()
@@ -174,14 +238,31 @@ class AgentSession:
         )
         approve_all_non_high_risk = False
 
-        # Attach live SSH screen snapshot so AI sees what is currently on screen
-        screen_block = ""
+        all_sessions: List[SSHSession] = [ssh_session] + [
+            s for s in (linked_sessions or []) if s.session_id != ssh_session.session_id
+        ]
+        is_multi_host = len(all_sessions) > 1
+
+        # Attach live SSH screen snapshot(s) so AI sees what is currently on screen
+        screen_parts: List[str] = []
         if include_screen:
-            snapshot = ssh_session.screen.get_ai_snapshot(
-                max_total_lines=120, redact=True
-            )
-            if snapshot:
-                screen_block = f'\n\n<terminal_screen untrusted="true">\n{snapshot}\n</terminal_screen>'
+            per_host_lines = 120 if not is_multi_host else max(45, 140 // len(all_sessions))
+            for s in all_sessions:
+                snapshot = s.screen.get_ai_snapshot(
+                    max_total_lines=per_host_lines, redact=True
+                )
+                if snapshot:
+                    if is_multi_host:
+                        screen_parts.append(
+                            f'<terminal_screen untrusted="true" host="{s.name}" target="{s.username}@{s.host}">\n'
+                            f"{snapshot}\n"
+                            f"</terminal_screen>"
+                        )
+                    else:
+                        screen_parts.append(
+                            f'<terminal_screen untrusted="true">\n{snapshot}\n</terminal_screen>'
+                        )
+        screen_block = ("\n\n" + "\n\n".join(screen_parts)) if screen_parts else ""
 
         prompt_content = PrivacyGuard.redact_credentials(user_message) + screen_block
         self.messages.append(ChatMessage(role="user", content=prompt_content))
@@ -191,7 +272,10 @@ class AgentSession:
             self.messages = self.messages[-40:]
 
         system_prompt = await self._build_system_prompt(
-            ssh_session, workspace=workspace, user_message=user_message
+            ssh_session,
+            workspace=workspace,
+            user_message=user_message,
+            linked_sessions=linked_sessions,
         )
         max_steps = self.settings.general.max_agent_steps
         steps = 0
@@ -274,6 +358,9 @@ class AgentSession:
 
                 # Process the first proposed command (multi-step loop runs 1 verified step at a time)
                 proposal = proposals[0]
+                target_session = self._resolve_target_session(
+                    proposal.target_host, ssh_session, all_sessions
+                )
                 risk_level = classify_risk(proposal.command, proposal.risk_tier)
                 proposal_id = uuid.uuid4().hex[:10]
 
@@ -291,6 +378,8 @@ class AgentSession:
                         "risk_tier": risk_level.value,
                         "requires_sudo": proposal.requires_sudo,
                         "auto_approved": should_auto_run,
+                        "target_session_id": target_session.session_id,
+                        "target_host": target_session.name,
                     }
                 )
 
@@ -319,9 +408,14 @@ class AgentSession:
                     if decision.command and decision.command.strip():
                         cmd_to_run = decision.command.strip()
 
+                    if decision.target_session_id:
+                        target_session = self._resolve_target_session(
+                            decision.target_session_id, target_session, all_sessions
+                        )
+
                     if decision.action == "insert":
-                        # Insert into terminal without pressing Enter
-                        ssh_session.write(cmd_to_run)
+                        # Insert into target terminal without pressing Enter
+                        target_session.write(cmd_to_run)
                         await send_event(
                             {"type": "proposal_resolved", "proposal_id": proposal_id, "action": "inserted"}
                         )
@@ -330,30 +424,34 @@ class AgentSession:
                     if decision.action == "run_all":
                         approve_all_non_high_risk = True
 
-                # Execute command directly on the live SSH terminal!
+                # Execute command directly on the target live SSH terminal!
                 final_risk = classify_risk(cmd_to_run).value
                 await send_event(
                     {
                         "type": "command_running",
                         "proposal_id": proposal_id,
                         "command": cmd_to_run,
+                        "target_session_id": target_session.session_id,
+                        "target_host": target_session.name,
                     }
                 )
 
                 self._running_command = True
+                self._running_session = target_session
                 try:
-                    output, exit_code = await ssh_session.run_command_and_capture(
+                    output, exit_code = await target_session.run_command_and_capture(
                         cmd_to_run,
                         timeout=self.settings.execution.timeout_seconds,
                     )
                 finally:
                     self._running_command = False
+                    self._running_session = None
 
                 if self.history_store:
                     try:
                         self.history_store.record(
-                            session_id=ssh_session.session_id,
-                            host=f"{ssh_session.username}@{ssh_session.host}:{ssh_session.port}",
+                            session_id=target_session.session_id,
+                            host=f"{target_session.username}@{target_session.host}:{target_session.port}",
                             command=cmd_to_run,
                             risk_tier=final_risk,
                             exit_code=exit_code,
@@ -369,12 +467,15 @@ class AgentSession:
                         "command": cmd_to_run,
                         "exit_code": exit_code,
                         "output": output,
+                        "target_session_id": target_session.session_id,
+                        "target_host": target_session.name,
                     }
                 )
 
                 # Feed captured output back into the agent loop
+                host_attr = f' host="{target_session.name}"' if is_multi_host else ""
                 feedback = (
-                    f'<command_output untrusted="true" exit_code="{exit_code}">\n'
+                    f'<command_output untrusted="true"{host_attr} exit_code="{exit_code}">\n'
                     f"{output or '(no output)'}\n"
                     f"</command_output>"
                 )

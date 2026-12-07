@@ -607,6 +607,7 @@ export default function App() {
                   >
                     <AiCopilotPanel
                       sessionId={s.session_id}
+                      sessions={sessions}
                       settings={settings}
                       selectedProvider={selectedProvider}
                       selectedModel={selectedModel}

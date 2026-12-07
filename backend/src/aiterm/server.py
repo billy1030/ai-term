@@ -621,6 +621,12 @@ async def ws_ai(websocket: WebSocket, session_id: str) -> None:
                 user_text = str(msg.get("message", "")).strip()
                 if not user_text:
                     continue
+                raw_linked = msg.get("linked_session_ids") or []
+                linked_sessions = [
+                    s
+                    for sid in raw_linked
+                    if isinstance(sid, str) and (s := ssh_manager.get(sid)) is not None
+                ]
                 active_turn = asyncio.create_task(
                     agent.run_turn(
                         user_message=user_text,
@@ -631,6 +637,7 @@ async def ws_ai(websocket: WebSocket, session_id: str) -> None:
                         model_override=msg.get("model"),
                         include_screen=msg.get("include_screen", True),
                         workspace=str(msg.get("workspace") or "workspace-linux"),
+                        linked_sessions=linked_sessions,
                     )
                 )
             elif msg_type == "approve":
@@ -638,12 +645,14 @@ async def ws_ai(websocket: WebSocket, session_id: str) -> None:
                     proposal_id=str(msg.get("proposal_id", "")),
                     action=str(msg.get("action", "cancel")),
                     command=msg.get("command"),
+                    target_session_id=msg.get("target_session_id"),
                 )
             elif msg_type == "stop":
                 agent.request_stop()
-                if agent._running_command and session.connected:
+                running_sess = agent._running_session or session
+                if agent._running_command and running_sess.connected:
                     # Send Ctrl+C to interrupt any active remote command cleanly
-                    session.write("\x03")
+                    running_sess.write("\x03")
                 if active_turn and not active_turn.done():
                     active_turn.cancel()
                 await send_event({"type": "stopped", "message": "Stopped by user."})

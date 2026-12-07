@@ -18,6 +18,7 @@ Designed for **both Linux/Unix servers and network devices**, reusing the multi-
 - **Live Screen-Aware AI Assistant:**
   - Sees a clean, ANSI-stripped, secret-redacted view of your live terminal screen and scrollback.
   - Full GitHub Flavored Markdown (GFM) rendering for headings, lists, inline code, code blocks, and tables.
+  - **Multi-Host Linked Sessions:** Link 2+ open SSH tabs into a single AI conversation so the AI can read live screens across multiple hosts and route approved commands to each targeted host (e.g., cross-device config or policy migration).
   - **Execution Plan** checklist for multi-step tasks.
   - Distinct bordered message cards with editable **Command Proposal Cards**, **Copy** button, **Run / Run All / Insert / Cancel** controls, **Go Ahead** quick action, optional **Auto-Run [SAFE]**, instant **Stop** (`Esc`), and 1-click **Export to Markdown (`.md`)** with a native **Save As** dialog.
 - **Deterministic Safety Gate & PrivacyGuard:**

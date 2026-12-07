@@ -13,9 +13,11 @@ import {
   FastForward,
   GraduationCap,
   Layers,
+  Link2,
   Loader2,
   Play,
   Send,
+  Server,
   ShieldAlert,
   Sparkles,
   Square,
@@ -27,6 +29,7 @@ import {
   ChatTurn,
   CommandProposalItem,
   PlanItem,
+  SessionInfo,
   SettingsInfo,
   SkillMetadata,
   WS_BASE,
@@ -36,6 +39,7 @@ import { LearnSkillModal } from "./LearnSkillModal";
 
 interface AiCopilotPanelProps {
   sessionId: string;
+  sessions: SessionInfo[];
   settings: SettingsInfo | null;
   selectedProvider: string;
   selectedModel: string;
@@ -62,9 +66,9 @@ function formatAssistantContent(raw: string, hasProposals: boolean): string {
   text = text.replace(/<think>[\s\S]*?<\/think>/gi, "");
   // Strip raw built-in tool call XML tags (status messages already display them cleanly)
   text = text.replace(/<(?:web_search|fetch_url|mcp_call\b[^>]*)>[\s\S]*?<\/(?:web_search|fetch_url|mcp_call)>/gi, "");
-  // Strip executable ```bash/sh/shell blocks when rendered as interactive Proposal Cards
+  // Strip executable ```bash/sh/shell blocks (including optional host=...) when rendered as interactive Proposal Cards
   if (hasProposals) {
-    text = text.replace(/```(?:bash|sh|zsh|shell)\s*\n[\s\S]*?\n```/gi, "");
+    text = text.replace(/```(?:bash|sh|zsh|shell)[^\n]*\r?\n[\s\S]*?\r?\n```/gi, "");
   }
   return text.replace(/\n{3,}/g, "\n\n").trim();
 }
@@ -80,6 +84,7 @@ function estimateCommandRows(cmd: string): number {
 
 export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
   sessionId,
+  sessions,
   settings,
   selectedProvider,
   selectedModel,
@@ -97,7 +102,25 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
     settings?.auto_approve_safe ?? false
   );
   const [editedCommands, setEditedCommands] = useState<Record<string, string>>({});
+  const [proposalTargets, setProposalTargets] = useState<Record<string, string>>({});
+  const [linkedSessionIds, setLinkedSessionIds] = useState<string[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const otherSessions = sessions.filter((s) => s.session_id !== sessionId);
+  const activeLinkedSessions = sessions.filter(
+    (s) => s.session_id === sessionId || linkedSessionIds.includes(s.session_id)
+  );
+
+  useEffect(() => {
+    const validIds = new Set(sessions.map((s) => s.session_id));
+    setLinkedSessionIds((prev) => prev.filter((id) => id !== sessionId && validIds.has(id)));
+  }, [sessions, sessionId]);
+
+  const toggleLinkedSession = (id: string) => {
+    setLinkedSessionIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
   const [screenPreview, setScreenPreview] = useState<string | null>(null);
   const [showLearnModal, setShowLearnModal] = useState(false);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
@@ -220,8 +243,13 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
             requires_sudo: msg.requires_sudo,
             auto_approved: msg.auto_approved,
             status: msg.auto_approved ? "running" : "pending",
+            target_session_id: msg.target_session_id,
+            target_host: msg.target_host,
           };
           setEditedCommands((prev) => ({ ...prev, [prop.proposal_id]: prop.command }));
+          if (prop.target_session_id) {
+            setProposalTargets((prev) => ({ ...prev, [prop.proposal_id]: prop.target_session_id! }));
+          }
           setTurns((prev) => {
             if (prev.length === 0) return prev;
             const updated = [...prev];
@@ -233,13 +261,20 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
           break;
         }
         case "command_running":
-          updateProposal(msg.proposal_id, { status: "running", command: msg.command });
+          updateProposal(msg.proposal_id, {
+            status: "running",
+            command: msg.command,
+            target_session_id: msg.target_session_id,
+            target_host: msg.target_host,
+          });
           break;
         case "command_result":
           updateProposal(msg.proposal_id, {
             status: "done",
             exit_code: msg.exit_code,
             output: msg.output,
+            target_session_id: msg.target_session_id,
+            target_host: msg.target_host,
           });
           break;
         case "proposal_resolved":
@@ -358,6 +393,7 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
         provider: selectedProvider || null,
         model: selectedModel || null,
         workspace,
+        linked_session_ids: linkedSessionIds,
       })
     );
   };
@@ -373,6 +409,7 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
         proposal_id: proposalId,
         action,
         command: editedCommands[proposalId],
+        target_session_id: proposalTargets[proposalId] || null,
       })
     );
   };
@@ -635,6 +672,73 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
         )}
       </div>
 
+      {otherSessions.length > 0 && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 5,
+            padding: "5px 10px",
+            background: "var(--bg-1)",
+            borderBottom: "1px solid var(--border)",
+            fontSize: 11,
+          }}
+        >
+          <span
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+              color: "var(--text-2)",
+              fontWeight: 600,
+              marginRight: 2,
+            }}
+            title="Link other open SSH tabs so this AI can read their screens and run commands on them"
+          >
+            <Link2 size={12} color="var(--accent)" />
+            Link Hosts:
+          </span>
+          {otherSessions.map((s) => {
+            const linked = linkedSessionIds.includes(s.session_id);
+            return (
+              <button
+                key={s.session_id}
+                onClick={() => toggleLinkedSession(s.session_id)}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  padding: "2px 7px",
+                  borderRadius: 999,
+                  fontSize: 11,
+                  fontWeight: linked ? 600 : 500,
+                  background: linked ? "rgba(56, 189, 248, 0.18)" : "var(--bg-2)",
+                  border: linked ? "1px solid var(--accent)" : "1px solid var(--border)",
+                  color: linked ? "var(--accent)" : "var(--text-1)",
+                  cursor: "pointer",
+                }}
+                title={
+                  linked
+                    ? `Unlink ${s.name} (${s.username}@${s.host})`
+                    : `Link ${s.name} (${s.username}@${s.host}) into this AI chat`
+                }
+              >
+                <span
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: "50%",
+                    background: s.connected ? "var(--green)" : "var(--red)",
+                  }}
+                />
+                {linked ? `✓ ${s.name}` : `+ ${s.name}`}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {plan.length > 0 && (
         <div className="plan-box">
           <div className="plan-title">Execution Plan</div>
@@ -703,13 +807,62 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
             {turn.proposals?.map((p) => (
               <div key={p.proposal_id} className="proposal-card">
                 <div className="proposal-header">
-                  <span className={`risk-badge risk-${p.risk_tier}`}>
-                    {p.risk_tier === "safe"
-                      ? "SAFE"
-                      : p.risk_tier === "mutating"
-                      ? "MUTATING"
-                      : "HIGH RISK"}
-                  </span>
+                  <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    <span className={`risk-badge risk-${p.risk_tier}`}>
+                      {p.risk_tier === "safe"
+                        ? "SAFE"
+                        : p.risk_tier === "mutating"
+                        ? "MUTATING"
+                        : "HIGH RISK"}
+                    </span>
+                    {(activeLinkedSessions.length > 1 || (p.target_host && p.target_session_id !== sessionId)) && (
+                      p.status === "pending" && activeLinkedSessions.length > 1 ? (
+                        <select
+                          value={proposalTargets[p.proposal_id] || p.target_session_id || sessionId}
+                          onChange={(e) =>
+                            setProposalTargets((prev) => ({
+                              ...prev,
+                              [p.proposal_id]: e.target.value,
+                            }))
+                          }
+                          title="Target SSH host for this command"
+                          style={{
+                            padding: "1px 6px",
+                            fontSize: 11,
+                            fontWeight: 600,
+                            background: "rgba(56, 189, 248, 0.14)",
+                            color: "var(--accent)",
+                            border: "1px solid rgba(56, 189, 248, 0.45)",
+                            borderRadius: 999,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {activeLinkedSessions.map((s) => (
+                            <option key={s.session_id} value={s.session_id}>
+                              @ {s.name}
+                            </option>
+                          ))}
+                        </select>
+                      ) : p.target_host ? (
+                        <span
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 4,
+                            padding: "1px 7px",
+                            fontSize: 10.5,
+                            fontWeight: 600,
+                            background: "rgba(56, 189, 248, 0.14)",
+                            color: "var(--accent)",
+                            border: "1px solid rgba(56, 189, 248, 0.35)",
+                            borderRadius: 999,
+                          }}
+                        >
+                          <Server size={10} /> {p.target_host}
+                        </span>
+                      ) : null
+                    )}
+                  </div>
                   <span style={{ fontSize: 11, color: "var(--text-2)" }}>
                     {p.requires_sudo ? "sudo • " : ""}
                     {p.status}
