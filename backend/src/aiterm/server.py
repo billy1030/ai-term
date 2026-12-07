@@ -223,10 +223,13 @@ async def sftp_list(session_id: str, path: str = Query(default=".")) -> Dict[str
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
     try:
-        resolved, entries = await session.sftp_list(path)
+        resolved, entries = await asyncio.wait_for(session.sftp_list(path), timeout=8.0)
         return {"path": resolved, "entries": [e.model_dump() for e in entries]}
+    except asyncio.TimeoutError as exc:
+        session._sftp = None
+        raise HTTPException(status_code=400, detail="SFTP timed out — host may not support SFTP.") from exc
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"SFTP list failed: {exc}") from exc
+        raise HTTPException(status_code=400, detail=f"{exc}") from exc
 
 
 @app.get("/api/sessions/{session_id}/sftp/download")

@@ -222,8 +222,17 @@ class SSHSession:
         return (result_text, None)
 
     async def get_sftp(self) -> asyncssh.SFTPClient:
+        if not self.connected:
+            raise RuntimeError("SSH session is disconnected.")
         if self._sftp is None:
-            self._sftp = await self.conn.start_sftp_client()
+            try:
+                self._sftp = await asyncio.wait_for(self.conn.start_sftp_client(), timeout=6.0)
+            except asyncio.TimeoutError as exc:
+                self._sftp = None
+                raise RuntimeError("SFTP is not supported or timed out on this host.") from exc
+            except Exception as exc:
+                self._sftp = None
+                raise RuntimeError(f"SFTP is not supported on this host ({exc}).") from exc
         return self._sftp
 
     async def sftp_list(self, path: str = ".") -> Tuple[str, List[SftpEntry]]:
