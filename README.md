@@ -2,9 +2,7 @@
 
 <a href="https://buymeacoffee.com/billy1030" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" height="50"></a>
 
-A single-executable desktop SSH terminal with live screen-aware AI assistance, multi-host cross-session operations, autonomous multi-step execution, deterministic safety gating, and an integrated SFTP file browser.
-
-Designed for **both Linux/Unix servers and network devices**, reusing the multi-provider LLM architecture, `PrivacyGuard`, and `SafetyClassifier` from `aishell`.
+Desktop SSH terminal app with built-in AI assistance for Linux servers and network devices.
 
 ![AI Term Demo](docs/assets/demo.jpg)
 
