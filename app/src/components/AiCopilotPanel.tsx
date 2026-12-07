@@ -39,6 +39,7 @@ import { LearnSkillModal } from "./LearnSkillModal";
 
 interface AiCopilotPanelProps {
   sessionId: string;
+  hostKey: string;
   sessions: SessionInfo[];
   settings: SettingsInfo | null;
   selectedProvider: string;
@@ -84,6 +85,7 @@ function estimateCommandRows(cmd: string): number {
 
 export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
   sessionId,
+  hostKey,
   sessions,
   settings,
   selectedProvider,
@@ -198,10 +200,39 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
   const wsRef = useRef<WebSocket | null>(null);
   const feedRef = useRef<HTMLDivElement | null>(null);
 
+  const chatStorageKey = `aiterm_chat_${hostKey}`;
+
   useEffect(() => {
-    setTurns([]);
-    setPlan([]);
-    setTelemetry("");
+    // Restore saved chat transcript & plan for this host until user clicks Clear
+    try {
+      const savedRaw = localStorage.getItem(chatStorageKey);
+      if (savedRaw) {
+        const parsed = JSON.parse(savedRaw) as {
+          turns?: ChatTurn[];
+          plan?: PlanItem[];
+          telemetry?: string;
+        };
+        const restoredTurns = (parsed.turns || []).map((t) => ({
+          ...t,
+          proposals: t.proposals?.map((p) =>
+            p.status === "running" || p.status === "pending"
+              ? { ...p, status: "cancelled" as const }
+              : p
+          ),
+        }));
+        setTurns(restoredTurns);
+        setPlan(parsed.plan || []);
+        setTelemetry(parsed.telemetry || "");
+      } else {
+        setTurns([]);
+        setPlan([]);
+        setTelemetry("");
+      }
+    } catch {
+      setTurns([]);
+      setPlan([]);
+      setTelemetry("");
+    }
     setRunning(false);
 
     const ws = new WebSocket(`${WS_BASE}/ws/ai/${sessionId}`);
@@ -336,6 +367,11 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
           setTurns([]);
           setPlan([]);
           setTelemetry("");
+          try {
+            localStorage.removeItem(chatStorageKey);
+          } catch {
+            // ignore storage errors
+          }
           break;
       }
     };
@@ -350,6 +386,20 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
       feedRef.current.scrollTop = feedRef.current.scrollHeight;
     }
   }, [turns, plan]);
+
+  useEffect(() => {
+    if (turns.length === 0 && plan.length === 0) return;
+    try {
+      const payload = {
+        turns: turns.slice(-60),
+        plan,
+        telemetry,
+      };
+      localStorage.setItem(chatStorageKey, JSON.stringify(payload));
+    } catch {
+      // ignore quota errors
+    }
+  }, [turns, plan, telemetry, chatStorageKey]);
 
   const updateProposal = (proposalId: string, patch: Partial<CommandProposalItem>) => {
     setTurns((prev) =>

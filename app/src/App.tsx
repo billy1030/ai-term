@@ -612,6 +612,7 @@ export default function App() {
                   >
                     <AiCopilotPanel
                       sessionId={s.session_id}
+                      hostKey={`${s.username}@${s.host}:${s.port}`}
                       sessions={sessions}
                       settings={settings}
                       selectedProvider={selectedProvider}

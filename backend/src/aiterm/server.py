@@ -54,6 +54,8 @@ app.add_middleware(
 
 def _get_or_create_agent(session_id: str) -> AgentSession:
     if session_id not in agent_sessions:
+        sess = ssh_manager.get(session_id)
+        host_key = f"{sess.username}@{sess.host}:{sess.port}" if sess else None
         agent_sessions[session_id] = AgentSession(
             session_id=session_id,
             settings=get_settings(),
@@ -61,6 +63,7 @@ def _get_or_create_agent(session_id: str) -> AgentSession:
             workspace_manager=workspace_manager,
             skill_manager=skill_manager,
             mcp_manager=mcp_manager,
+            host_key=host_key,
         )
     return agent_sessions[session_id]
 

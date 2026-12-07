@@ -1,11 +1,14 @@
 """Screen-aware AI chat & autonomous multi-step agent loop for SSH sessions."""
 
 import asyncio
+import json
+import re
 import time
 import uuid
+from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
-from aiterm.config.settings import AitermSettings, get_settings
+from aiterm.config.settings import AitermSettings, get_default_state_dir, get_settings
 from aiterm.mcp.manager import ScopedMCPManager, extract_mcp_calls
 from aiterm.privacy.guard import PrivacyGuard
 from aiterm.providers.base import BaseProvider, ChatMessage
@@ -50,8 +53,10 @@ class AgentSession:
         workspace_manager: Optional[WorkspaceManager] = None,
         skill_manager: Optional[SkillManager] = None,
         mcp_manager: Optional[ScopedMCPManager] = None,
+        host_key: Optional[str] = None,
     ) -> None:
         self.session_id = session_id
+        self.host_key = host_key
         self.settings = settings or get_settings()
         self.history_store = history_store
         self.workspace_manager = workspace_manager
@@ -62,9 +67,48 @@ class AgentSession:
         self._cancel_requested = False
         self._running_command = False
         self._running_session: Optional[SSHSession] = None
+        self._load_messages()
+
+    def _chat_file_path(self) -> Optional[Path]:
+        if not self.host_key:
+            return None
+        safe = re.sub(r"[^a-zA-Z0-9._-]+", "_", self.host_key).strip("_") or "default"
+        return get_default_state_dir() / "chats" / f"{safe}.json"
+
+    def _load_messages(self) -> None:
+        path = self._chat_file_path()
+        if not path or not path.is_file():
+            return
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, list):
+                self.messages = [
+                    ChatMessage(role=str(m["role"]), content=str(m["content"]))
+                    for m in raw[-40:]
+                    if isinstance(m, dict) and "role" in m and "content" in m
+                ]
+        except Exception:
+            pass
+
+    def _save_messages(self) -> None:
+        path = self._chat_file_path()
+        if not path:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = [{"role": m.role, "content": m.content} for m in self.messages[-40:]]
+            path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
 
     def clear(self) -> None:
         self.messages.clear()
+        path = self._chat_file_path()
+        if path and path.is_file():
+            try:
+                path.unlink()
+            except Exception:
+                pass
 
     def request_stop(self) -> None:
         self._cancel_requested = True
@@ -506,6 +550,7 @@ class AgentSession:
                     )
 
             elapsed = time.perf_counter() - started_at
+            self._save_messages()
             await send_event(
                 {
                     "type": "turn_done",
@@ -516,6 +561,8 @@ class AgentSession:
                 }
             )
         except asyncio.CancelledError:
+            self._save_messages()
             await send_event({"type": "stopped", "message": "Stopped by user."})
         except Exception as exc:
+            self._save_messages()
             await send_event({"type": "error", "message": str(exc)})
