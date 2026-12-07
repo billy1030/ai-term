@@ -167,6 +167,14 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [showSlashMenu]);
 
+  useEffect(() => {
+    if (!showSlashMenu || !slashMenuRef.current) return;
+    const activeEl = slashMenuRef.current.querySelector(
+      `[data-slash-idx="${slashSelectedIndex}"]`
+    ) as HTMLElement | null;
+    activeEl?.scrollIntoView({ block: "nearest" });
+  }, [showSlashMenu, slashSelectedIndex, slashFilter]);
+
   const filteredSlashSkills = availableSkills.filter((s) => {
     const q = slashFilter.trim().toLowerCase();
     if (!q) return true;
@@ -1043,7 +1051,7 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
               left: 10,
               right: 10,
               bottom: "calc(100% + 4px)",
-              maxHeight: 240,
+              maxHeight: 300,
               overflowY: "auto",
               background: "var(--bg-1)",
               border: "1px solid var(--accent)",
@@ -1058,16 +1066,25 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
           >
             <div
               style={{
+                position: "sticky",
+                top: -6,
+                background: "var(--bg-1)",
+                zIndex: 2,
                 fontSize: 10.5,
                 fontWeight: 600,
                 color: "var(--text-2)",
-                padding: "2px 6px 4px",
+                padding: "4px 6px 5px",
                 borderBottom: "1px solid var(--border)",
                 display: "flex",
                 justifyContent: "space-between",
               }}
             >
-              <span>Skills ({workspace})</span>
+              <span>
+                Skills ({workspace})
+                {filteredSlashSkills.length > 0
+                  ? ` · ${Math.min(slashSelectedIndex + 1, filteredSlashSkills.length)}/${filteredSlashSkills.length}`
+                  : ""}
+              </span>
               <span>↑↓ navigate · Enter/Tab select · Esc close</span>
             </div>
             {filteredSlashSkills.length === 0 ? (
@@ -1080,6 +1097,7 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
                 return (
                   <div
                     key={`${skill.scope}-${skill.name}`}
+                    data-slash-idx={idx}
                     onMouseDown={(e) => {
                       e.preventDefault();
                       handleSelectSlashSkill(skill);
