@@ -19,7 +19,7 @@ Designed for **both Linux/Unix servers and network devices**, reusing the multi-
   - Sees a clean, ANSI-stripped, secret-redacted view of your live terminal screen and scrollback.
   - Full GitHub Flavored Markdown (GFM) rendering for headings, lists, inline code, code blocks, and tables.
   - **Execution Plan** checklist for multi-step tasks.
-  - Distinct bordered message cards with editable **Command Proposal Cards**, **Copy** button, **Run / Run All / Insert / Cancel** controls, **Go Ahead** quick action, optional **Auto-Run [SAFE]**, instant **Stop** (`Esc`), and 1-click **Export to Markdown (`.md`)** directly to `~/Downloads`.
+  - Distinct bordered message cards with editable **Command Proposal Cards**, **Copy** button, **Run / Run All / Insert / Cancel** controls, **Go Ahead** quick action, optional **Auto-Run [SAFE]**, instant **Stop** (`Esc`), and 1-click **Export to Markdown (`.md`)** with a native **Save As** dialog.
 - **Deterministic Safety Gate & PrivacyGuard:**
   - Classifies commands into **`SAFE`**, **`MUTATING`**, and **`HIGH_RISK`** before execution.
   - Automatically redacts API keys, private keys, JWTs, database URIs, and passwords before sending terminal output to any AI provider.
