@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { invoke } from "@tauri-apps/api/core";
 import {
   Check,
   CheckCircle2,
@@ -407,6 +408,21 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
     const filename = `ai-assistant-${stamp}.md`;
     const markdown = lines.join("\n");
     try {
+      const isTauri =
+        typeof window !== "undefined" &&
+        ("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
+      if (isTauri) {
+        const savedPath = await invoke<string | null>("save_markdown_file", {
+          defaultName: filename,
+          content: markdown,
+        });
+        if (savedPath) {
+          setExportStatus(`Saved to ${savedPath}`);
+          setTimeout(() => setExportStatus(null), 5000);
+        }
+        return;
+      }
+
       const res = await apiFetch<{ saved: boolean; path: string; filename: string }>(
         "/api/export/markdown",
         {

@@ -232,12 +232,41 @@ fn terminate_backend(mut proc: Child) {
     let _ = proc.kill();
 }
 
+#[tauri::command]
+fn save_markdown_file(default_name: String, content: String) -> Result<Option<String>, String> {
+    let mut dialog = rfd::FileDialog::new()
+        .set_file_name(&default_name)
+        .add_filter("Markdown", &["md"])
+        .add_filter("All Files", &["*"]);
+
+    if let Some(home) = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+    {
+        let downloads = home.join("Downloads");
+        if downloads.is_dir() {
+            dialog = dialog.set_directory(downloads);
+        } else if home.is_dir() {
+            dialog = dialog.set_directory(home);
+        }
+    }
+
+    match dialog.save_file() {
+        Some(path) => {
+            fs::write(&path, content.as_bytes()).map_err(|e| format!("Failed to save file: {}", e))?;
+            Ok(Some(path.to_string_lossy().to_string()))
+        }
+        None => Ok(None),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let child = spawn_backend();
 
     tauri::Builder::default()
         .manage(BackendProcess(Mutex::new(child)))
+        .invoke_handler(tauri::generate_handler![save_markdown_file])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
                 let state = window.state::<BackendProcess>();
