@@ -3,6 +3,7 @@
 import asyncio
 import os
 import re
+import socket
 import stat
 import time
 import uuid
@@ -322,8 +323,9 @@ class SSHSessionManager:
             "username": req.username,
             "known_hosts": None,
             "connect_timeout": 15,
-            "keepalive_interval": 30,
-            "keepalive_count_max": 3,
+            # Do NOT use OpenSSH keepalive_interval here: devices like MikroTik RouterOS
+            # ignore keepalive@openssh.com probes, causing asyncssh to drop the session.
+            "keepalive_interval": None,
         }
 
         if req.auth_type == "password":
@@ -340,6 +342,13 @@ class SSHSessionManager:
                 connect_kwargs["password"] = req.password
 
         conn = await asyncssh.connect(**connect_kwargs)
+        # Enable universal OS-level TCP keepalive (safe on Linux, switches, and MikroTik)
+        try:
+            sock = conn.get_extra_info("socket")
+            if sock is not None:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        except Exception:
+            pass
         process = await conn.create_process(
             term_type="xterm-256color",
             term_size=(cols, rows),
