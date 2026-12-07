@@ -16,7 +16,7 @@ Designed for **both Linux/Unix servers and network devices**, reusing the multi-
 - **Multi-Tab SSH Terminal, Keepalive & In-Place Reconnect:**
   - Concurrent SSH sessions with TCP keepalive (`SO_KEEPALIVE`), draggable split-pane resizers (Hosts sidebar, Terminal ↔ AI Assistant width, SFTP drawer height), unified scrollbars, and 5 switchable color themes (Midnight Ocean, Tokyo Night, Dracula, Emerald Matrix, Daylight).
   - **1-Click Reconnect** on closed or dropped SSH tabs that preserves the exact same AI Assistant conversation, Execution Plan, and active Workspace.
-  - Switching between multiple SSH tabs preserves each tab's full AI chat history, command cards, and workspace state.
+  - Switching between multiple SSH tabs preserves each tab's full AI chat history, command cards, and workspace state; per-host AI chat history is also persisted across restarts until you click the **Clear** icon.
 - **Universal Raw SSH Execution:** Sends clean, raw CLI commands with automatic prompt/idle completion detection — works seamlessly across Linux/Unix servers, routers, firewalls, and switch consoles.
 - **Live Screen-Aware AI Assistant & Multi-Host Linked Sessions:**
   - Sees a clean, ANSI-stripped, secret-redacted view of your live terminal screen and scrollback.
@@ -66,7 +66,7 @@ model = "your-fallback-model-name"
 
 ## Quick Start
 
-1. Download and unzip the latest release package (`ai-term-v0.1.2-win-x64.zip`).
+1. Download and unzip the latest release package (`ai-term-v0.2.1-win-x64.zip`).
 2. Copy `config.example.toml` to `config.toml` and fill in your API key(s).
 3. Double-click `ai-term.exe` (or `startup.bat`).
 
