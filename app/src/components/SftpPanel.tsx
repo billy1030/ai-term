@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import {
   ArrowUp,
   Download,
@@ -103,11 +104,25 @@ export const SftpPanel: React.FC<SftpPanelProps> = ({ sessionId }) => {
   const handleDownload = async (entry: SftpEntry) => {
     setError(null);
     try {
+      let destPath: string | null = null;
+      const isTauri =
+        typeof window !== "undefined" &&
+        ("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
+      if (isTauri) {
+        destPath = await invoke<string | null>("pick_save_path", {
+          defaultName: entry.name,
+        });
+        if (!destPath) return; // user cancelled
+      }
       const res = await apiFetch<{ saved: boolean; path: string }>(
         `/api/sessions/${sessionId}/sftp/save-local`,
         {
           method: "POST",
-          body: JSON.stringify({ path: entry.path, is_dir: false }),
+          body: JSON.stringify({
+            path: entry.path,
+            is_dir: false,
+            dest_path: destPath,
+          }),
         }
       );
       setDownloadStatus(`Saved to ${res.path}`);
@@ -237,8 +252,8 @@ export const SftpPanel: React.FC<SftpPanelProps> = ({ sessionId }) => {
                         <button
                           className="icon-btn"
                           onClick={() => handleDownload(entry)}
-                          title="Download to Downloads folder"
-                          data-tooltip="Download to Downloads"
+                          title="Download (Save As...)"
+                          data-tooltip="Download (Save As...)"
                         >
                           <Download size={13} />
                         </button>

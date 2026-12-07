@@ -322,6 +322,8 @@ class SSHSessionManager:
             "username": req.username,
             "known_hosts": None,
             "connect_timeout": 15,
+            "keepalive_interval": 30,
+            "keepalive_count_max": 3,
         }
 
         if req.auth_type == "password":

@@ -584,25 +584,43 @@ export default function App() {
           )}
         </section>
 
-        {/* Right AI Copilot Pane */}
-        {showAi && activeSessionId && (
+        {/* Right AI Copilot Pane — keep one mounted per tab so switching tabs preserves chat & plan */}
+        {showAi && sessions.length > 0 && (
           <>
             <div
               className={`resizer-v ${draggingPane === "ai" ? "dragging" : ""}`}
               onMouseDown={(e) => startResize("ai", e)}
               title="Drag to resize Terminal / AI Assistant width"
             />
-            <div style={{ width: aiWidth, flexShrink: 0, height: "100%" }}>
-              <AiCopilotPanel
-                sessionId={activeSessionId}
-                settings={settings}
-                selectedProvider={selectedProvider}
-                selectedModel={selectedModel}
-                workspace={activeWorkspace}
-                workspaces={workspaces}
-                onChangeWorkspace={setActiveWorkspace}
-                onOpenWorkspaceManager={() => setShowWorkspaceModal(true)}
-              />
+            <div style={{ width: aiWidth, flexShrink: 0, height: "100%", position: "relative" }}>
+              {sessions.map((s) => {
+                const isActive = activeSessionId === s.session_id;
+                const sessionWs = sessionWorkspaces[s.session_id] || defaultWorkspace;
+                return (
+                  <div
+                    key={s.session_id}
+                    style={{
+                      display: isActive ? "flex" : "none",
+                      width: "100%",
+                      height: "100%",
+                    }}
+                  >
+                    <AiCopilotPanel
+                      sessionId={s.session_id}
+                      settings={settings}
+                      selectedProvider={selectedProvider}
+                      selectedModel={selectedModel}
+                      workspace={sessionWs}
+                      workspaces={workspaces}
+                      onChangeWorkspace={(ws) => {
+                        setSessionWorkspaces((prev) => ({ ...prev, [s.session_id]: ws }));
+                        if (isActive) setActiveWorkspace(ws);
+                      }}
+                      onOpenWorkspaceManager={() => setShowWorkspaceModal(true)}
+                    />
+                  </div>
+                );
+              })}
             </div>
           </>
         )}

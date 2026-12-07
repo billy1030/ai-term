@@ -265,6 +265,7 @@ async def sftp_upload(
 class SftpPathRequest(BaseModel):
     path: str
     is_dir: bool = False
+    dest_path: Optional[str] = None
 
 
 @app.post("/api/sessions/{session_id}/sftp/mkdir")
@@ -553,12 +554,16 @@ async def sftp_save_local(session_id: str, req: SftpPathRequest) -> Dict[str, An
     try:
         data = await session.sftp_read_bytes(req.path)
         safe_name = Path(req.path).name or "download.bin"
-        downloads_dir = Path.home() / "Downloads"
-        if not downloads_dir.is_dir():
-            downloads_dir = Path.home()
-        target = downloads_dir / safe_name
+        if req.dest_path:
+            target = Path(req.dest_path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+        else:
+            downloads_dir = Path.home() / "Downloads"
+            if not downloads_dir.is_dir():
+                downloads_dir = Path.home()
+            target = downloads_dir / safe_name
         target.write_bytes(data)
-        return {"saved": True, "path": str(target), "filename": safe_name}
+        return {"saved": True, "path": str(target), "filename": target.name}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"SFTP download failed: {exc}") from exc
 
