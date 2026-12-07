@@ -2,7 +2,7 @@
 
 <a href="https://buymeacoffee.com/billy1030" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" height="50"></a>
 
-A single-executable desktop SSH terminal with live screen-aware AI assistance, autonomous multi-step execution, deterministic safety gating, and an integrated SFTP file browser.
+A single-executable desktop SSH terminal with live screen-aware AI assistance, multi-host cross-session operations, autonomous multi-step execution, deterministic safety gating, and an integrated SFTP file browser.
 
 Designed for **both Linux/Unix servers and network devices**, reusing the multi-provider LLM architecture, `PrivacyGuard`, and `SafetyClassifier` from `aishell`.
 
@@ -12,23 +12,26 @@ Designed for **both Linux/Unix servers and network devices**, reusing the multi-
 
 ## Key Features
 
-- **Single Portable Executable:** All-in-one `ai-term.exe` with the SSH/SFTP/AI backend embedded — double-click and go, with automatic cleanup on exit.
-- **Multi-Tab SSH Terminal & In-Place Reconnect:** Concurrent SSH sessions with draggable split-pane resizers (Hosts sidebar, Terminal ↔ AI Assistant width, SFTP drawer height), unified scrollbars, 5 switchable color themes (Midnight Ocean, Tokyo Night, Dracula, Emerald Matrix, Daylight), and **1-click Reconnect** on closed/dropped SSH sessions that preserves the exact same AI Assistant conversation, Execution Plan, and active Workspace.
-- **Universal Raw SSH Execution:** Sends clean, raw CLI commands with automatic prompt/idle completion detection — works across Linux/Unix servers and network device consoles.
-- **Live Screen-Aware AI Assistant:**
+- **Single Portable Executable:** All-in-one `ai-term.exe` with the SSH/SFTP/AI backend embedded — double-click and go, with automatic cached extraction and clean process-tree shutdown on exit.
+- **Multi-Tab SSH Terminal, Keepalive & In-Place Reconnect:**
+  - Concurrent SSH sessions with TCP keepalive (`SO_KEEPALIVE`), draggable split-pane resizers (Hosts sidebar, Terminal ↔ AI Assistant width, SFTP drawer height), unified scrollbars, and 5 switchable color themes (Midnight Ocean, Tokyo Night, Dracula, Emerald Matrix, Daylight).
+  - **1-Click Reconnect** on closed or dropped SSH tabs that preserves the exact same AI Assistant conversation, Execution Plan, and active Workspace.
+  - Switching between multiple SSH tabs preserves each tab's full AI chat history, command cards, and workspace state.
+- **Universal Raw SSH Execution:** Sends clean, raw CLI commands with automatic prompt/idle completion detection — works seamlessly across Linux/Unix servers, routers, firewalls, and switch consoles.
+- **Live Screen-Aware AI Assistant & Multi-Host Linked Sessions:**
   - Sees a clean, ANSI-stripped, secret-redacted view of your live terminal screen and scrollback.
+  - **Multi-Host Linked Sessions:** Link 2 or more open SSH tabs into a single AI conversation (`Link Hosts:`) so the AI can read live screens across multiple devices and route approved commands to each targeted host (ideal for cross-device troubleshooting or policy migration).
   - Full GitHub Flavored Markdown (GFM) rendering for headings, lists, inline code, code blocks, and tables.
-  - **Multi-Host Linked Sessions:** Link 2+ open SSH tabs into a single AI conversation so the AI can read live screens across multiple hosts and route approved commands to each targeted host (e.g., cross-device config or policy migration).
   - **Execution Plan** checklist for multi-step tasks.
-  - Distinct bordered message cards with editable **Command Proposal Cards**, **Copy** button, **Run / Run All / Insert / Cancel** controls, **Go Ahead** quick action, optional **Auto-Run [SAFE]**, instant **Stop** (`Esc`), and 1-click **Export to Markdown (`.md`)** with a native **Save As** dialog.
+  - Distinct bordered message cards with editable **Command Proposal Cards**, per-card **Target Host selector** in multi-host mode, **Copy** button, **Run / Run All / Insert / Cancel** controls (**Run All** automatically executes all remaining steps for the current request without asking again until your next request), **Go Ahead** quick action, optional **Auto-Run [SAFE]**, instant **Stop** (`Esc`), and 1-click **Export to Markdown (`.md`)** with a native **Save As** dialog.
 - **Deterministic Safety Gate & PrivacyGuard:**
   - Classifies commands into **`SAFE`**, **`MUTATING`**, and **`HIGH_RISK`** before execution.
   - Automatically redacts API keys, private keys, JWTs, database URIs, and passwords before sending terminal output to any AI provider.
-- **Multi-Provider LLM Support:** Supports any OpenAI-compatible API endpoint with automatic primary/fallback switching, live `config.toml` reload, and smart provider selection showing only configured providers (plus any OS-environment API keys).
+- **Multi-Provider LLM Support:** Supports any OpenAI-compatible API endpoint with automatic primary/fallback switching, live `config.toml` reload, and smart provider selection showing configured providers (plus any OS-environment API keys).
 - **Global + Named Workspaces & `/` Slash Skills:** Each workspace has its own `system_prompt.md`, scoped **Skills (`SKILL.md`)**, and scoped **MCP (`mcp.json`)** (stdio + HTTP/Streamable-HTTP) layered on top of Global scope, plus per-host default workspace binding. Type **`/`** in the AI chat box to open an interactive skill picker (`/skill-name` or `@skill-name`).
 - **Learn Skill:** One-click session analysis in AI Assistant that extracts reusable `SKILL.md` skills or workspace rules from your troubleshooting sessions with human review and scope selection (`workspace` vs `global`).
 - **Built-In Zero-API-Key Web Search & Fetch (`@web-search`, `@web-fetch`):** Searches the web and reads documentation locally from your workstation (no API key needed) — works even when SSH'd into air-gapped network devices or servers.
-- **Host Manager & SFTP Browser:** Saved host profiles (`~/.ssh/config` import, password/key/agent auth, separated Connect/Edit/Delete with delete confirmation modal) and an integrated SFTP file browser (browse, upload, native download to `~/Downloads`, mkdir, delete).
+- **Host Manager & SFTP Browser:** Saved host profiles (`~/.ssh/config` import, password/key/agent auth, separated Connect/Edit/Delete with delete confirmation modal) and an integrated SFTP file browser (browse, upload, native **Save As** download, mkdir, delete).
 
 ---
 

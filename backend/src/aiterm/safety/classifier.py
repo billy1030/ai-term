@@ -235,6 +235,11 @@ def classify_single_command(cmd: str) -> RiskLevel:
     if not tokens:
         return RiskLevel.SAFE
 
+    # RouterOS / network appliance read-only commands (e.g. "/ip address print", "/export")
+    if tokens[0].startswith("/") and any(t.lower() in ("print", "export", "monitor") for t in tokens):
+        if not any(t.lower() in ("set", "add", "remove", "reset", "reboot", "shutdown", "enable", "disable") for t in tokens):
+            return RiskLevel.SAFE
+
     binary = tokens[0].split("/")[-1].lower()
     args = tokens[1:]
 

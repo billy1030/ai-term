@@ -236,7 +236,7 @@ class AgentSession:
             if auto_approve_safe is None
             else auto_approve_safe
         )
-        approve_all_non_high_risk = False
+        approve_all_for_request = False
 
         all_sessions: List[SSHSession] = [ssh_session] + [
             s for s in (linked_sessions or []) if s.session_id != ssh_session.session_id
@@ -356,130 +356,154 @@ class AgentSession:
                     # Final summary / answer — no further commands to run
                     break
 
-                # Process the first proposed command (multi-step loop runs 1 verified step at a time)
-                proposal = proposals[0]
-                target_session = self._resolve_target_session(
-                    proposal.target_host, ssh_session, all_sessions
-                )
-                risk_level = classify_risk(proposal.command, proposal.risk_tier)
-                proposal_id = uuid.uuid4().hex[:10]
-
-                should_auto_run = (
-                    (auto_safe and risk_level == RiskLevel.SAFE)
-                    or (approve_all_non_high_risk and risk_level != RiskLevel.HIGH_RISK)
-                )
-
-                await send_event(
-                    {
-                        "type": "proposal",
-                        "proposal_id": proposal_id,
-                        "command": proposal.command,
-                        "purpose": proposal.purpose,
-                        "risk_tier": risk_level.value,
-                        "requires_sudo": proposal.requires_sudo,
-                        "auto_approved": should_auto_run,
-                        "target_session_id": target_session.session_id,
-                        "target_host": target_session.name,
-                    }
-                )
-
-                cmd_to_run = proposal.command
-                if not should_auto_run:
-                    loop = asyncio.get_running_loop()
-                    fut: asyncio.Future[ApprovalDecision] = loop.create_future()
-                    self._pending_approvals[proposal_id] = fut
-                    try:
-                        decision = await fut
-                    finally:
-                        self._pending_approvals.pop(proposal_id, None)
-
-                    if decision.action == "cancel":
-                        await send_event(
-                            {"type": "proposal_resolved", "proposal_id": proposal_id, "action": "cancelled"}
-                        )
-                        self.messages.append(
-                            ChatMessage(
-                                role="user",
-                                content="[User cancelled command execution. Stop and await further instructions.]",
-                            )
-                        )
+                # Execute proposed command(s). When Run All is active, run every proposal in
+                # this reply and all subsequent steps of this request without asking again.
+                batch_feedbacks: List[str] = []
+                stop_turn = False
+                for idx, proposal in enumerate(proposals):
+                    if self._cancel_requested:
+                        stop_turn = True
+                        break
+                    # When not in Run All mode, keep 1 verified proposal per turn unless auto_safe
+                    if idx > 0 and not approve_all_for_request and not auto_safe:
                         break
 
-                    if decision.command and decision.command.strip():
-                        cmd_to_run = decision.command.strip()
-
-                    if decision.target_session_id:
-                        target_session = self._resolve_target_session(
-                            decision.target_session_id, target_session, all_sessions
-                        )
-
-                    if decision.action == "insert":
-                        # Insert into target terminal without pressing Enter
-                        target_session.write(cmd_to_run)
-                        await send_event(
-                            {"type": "proposal_resolved", "proposal_id": proposal_id, "action": "inserted"}
-                        )
-                        break
-
-                    if decision.action == "run_all":
-                        approve_all_non_high_risk = True
-
-                # Execute command directly on the target live SSH terminal!
-                final_risk = classify_risk(cmd_to_run).value
-                await send_event(
-                    {
-                        "type": "command_running",
-                        "proposal_id": proposal_id,
-                        "command": cmd_to_run,
-                        "target_session_id": target_session.session_id,
-                        "target_host": target_session.name,
-                    }
-                )
-
-                self._running_command = True
-                self._running_session = target_session
-                try:
-                    output, exit_code = await target_session.run_command_and_capture(
-                        cmd_to_run,
-                        timeout=self.settings.execution.timeout_seconds,
+                    target_session = self._resolve_target_session(
+                        proposal.target_host, ssh_session, all_sessions
                     )
-                finally:
-                    self._running_command = False
-                    self._running_session = None
+                    risk_level = classify_risk(proposal.command, proposal.risk_tier)
+                    proposal_id = uuid.uuid4().hex[:10]
 
-                if self.history_store:
+                    should_auto_run = (
+                        approve_all_for_request
+                        or (auto_safe and risk_level == RiskLevel.SAFE)
+                    )
+
+                    await send_event(
+                        {
+                            "type": "proposal",
+                            "proposal_id": proposal_id,
+                            "command": proposal.command,
+                            "purpose": proposal.purpose,
+                            "risk_tier": risk_level.value,
+                            "requires_sudo": proposal.requires_sudo,
+                            "auto_approved": should_auto_run,
+                            "target_session_id": target_session.session_id,
+                            "target_host": target_session.name,
+                        }
+                    )
+
+                    cmd_to_run = proposal.command
+                    if not should_auto_run:
+                        loop = asyncio.get_running_loop()
+                        fut: asyncio.Future[ApprovalDecision] = loop.create_future()
+                        self._pending_approvals[proposal_id] = fut
+                        try:
+                            decision = await fut
+                        finally:
+                            self._pending_approvals.pop(proposal_id, None)
+
+                        if decision.action == "cancel":
+                            await send_event(
+                                {"type": "proposal_resolved", "proposal_id": proposal_id, "action": "cancelled"}
+                            )
+                            self.messages.append(
+                                ChatMessage(
+                                    role="user",
+                                    content="[User cancelled command execution. Stop and await further instructions.]",
+                                )
+                            )
+                            stop_turn = True
+                            break
+
+                        if decision.command and decision.command.strip():
+                            cmd_to_run = decision.command.strip()
+
+                        if decision.target_session_id:
+                            target_session = self._resolve_target_session(
+                                decision.target_session_id, target_session, all_sessions
+                            )
+
+                        if decision.action == "insert":
+                            # Insert into target terminal without pressing Enter
+                            target_session.write(cmd_to_run)
+                            await send_event(
+                                {"type": "proposal_resolved", "proposal_id": proposal_id, "action": "inserted"}
+                            )
+                            stop_turn = True
+                            break
+
+                        if decision.action == "run_all":
+                            approve_all_for_request = True
+                            await send_event(
+                                {
+                                    "type": "status",
+                                    "message": "Run All enabled — executing remaining commands for this request automatically.",
+                                }
+                            )
+
+                    # Execute command directly on the target live SSH terminal!
+                    final_risk = classify_risk(cmd_to_run).value
+                    await send_event(
+                        {
+                            "type": "command_running",
+                            "proposal_id": proposal_id,
+                            "command": cmd_to_run,
+                            "target_session_id": target_session.session_id,
+                            "target_host": target_session.name,
+                        }
+                    )
+
+                    self._running_command = True
+                    self._running_session = target_session
                     try:
-                        self.history_store.record(
-                            session_id=target_session.session_id,
-                            host=f"{target_session.username}@{target_session.host}:{target_session.port}",
-                            command=cmd_to_run,
-                            risk_tier=final_risk,
-                            exit_code=exit_code,
-                            output=output,
+                        output, exit_code = await target_session.run_command_and_capture(
+                            cmd_to_run,
+                            timeout=self.settings.execution.timeout_seconds,
                         )
-                    except Exception:
-                        pass
+                    finally:
+                        self._running_command = False
+                        self._running_session = None
 
-                await send_event(
-                    {
-                        "type": "command_result",
-                        "proposal_id": proposal_id,
-                        "command": cmd_to_run,
-                        "exit_code": exit_code,
-                        "output": output,
-                        "target_session_id": target_session.session_id,
-                        "target_host": target_session.name,
-                    }
-                )
+                    if self.history_store:
+                        try:
+                            self.history_store.record(
+                                session_id=target_session.session_id,
+                                host=f"{target_session.username}@{target_session.host}:{target_session.port}",
+                                command=cmd_to_run,
+                                risk_tier=final_risk,
+                                exit_code=exit_code,
+                                output=output,
+                            )
+                        except Exception:
+                            pass
 
-                # Feed captured output back into the agent loop
-                host_attr = f' host="{target_session.name}"' if is_multi_host else ""
-                feedback = (
-                    f'<command_output untrusted="true"{host_attr} exit_code="{exit_code}">\n'
-                    f"{output or '(no output)'}\n"
-                    f"</command_output>"
-                )
-                self.messages.append(ChatMessage(role="user", content=feedback))
+                    await send_event(
+                        {
+                            "type": "command_result",
+                            "proposal_id": proposal_id,
+                            "command": cmd_to_run,
+                            "exit_code": exit_code,
+                            "output": output,
+                            "target_session_id": target_session.session_id,
+                            "target_host": target_session.name,
+                        }
+                    )
+
+                    host_attr = f' host="{target_session.name}"' if is_multi_host else ""
+                    batch_feedbacks.append(
+                        f'<command_output untrusted="true"{host_attr} exit_code="{exit_code}">\n'
+                        f"{output or '(no output)'}\n"
+                        f"</command_output>"
+                    )
+
+                if stop_turn:
+                    break
+
+                if batch_feedbacks:
+                    self.messages.append(
+                        ChatMessage(role="user", content="\n\n".join(batch_feedbacks))
+                    )
 
             elapsed = time.perf_counter() - started_at
             await send_event(

@@ -891,15 +891,13 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
                       >
                         <Play size={12} /> Run
                       </button>
-                      {p.risk_tier !== "high_risk" && (
-                        <button
-                          className="btn-secondary"
-                          onClick={() => sendApproval(p.proposal_id, "run_all")}
-                          title="Auto-approve non-high-risk steps for this task"
-                        >
-                          <FastForward size={12} /> Run All
-                        </button>
-                      )}
+                      <button
+                        className="btn-secondary"
+                        onClick={() => sendApproval(p.proposal_id, "run_all")}
+                        title="Run this and all remaining commands automatically for this request (won't ask again until your next request)"
+                      >
+                        <FastForward size={12} /> Run All
+                      </button>
                       <button
                         className="btn-secondary"
                         onClick={() => sendApproval(p.proposal_id, "insert")}
