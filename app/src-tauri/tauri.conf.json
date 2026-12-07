@@ -13,10 +13,11 @@
     "windows": [
       {
         "title": "AI Term — AI SSH Terminal",
-        "width": 1440,
-        "height": 900,
-        "minWidth": 1024,
-        "minHeight": 640,
+        "width": 1280,
+        "height": 800,
+        "minWidth": 960,
+        "minHeight": 600,
+        "center": true,
         "resizable": true
       }
     ],

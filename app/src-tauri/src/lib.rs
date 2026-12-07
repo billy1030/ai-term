@@ -295,6 +295,22 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(BackendProcess(Mutex::new(child)))
+        .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                if let Ok(Some(monitor)) = window.current_monitor() {
+                    let scale = monitor.scale_factor();
+                    let mon_w = (monitor.size().width as f64) / scale;
+                    let mon_h = (monitor.size().height as f64) / scale;
+                    let target_w = (mon_w * 0.88).clamp(960.0, 1280.0);
+                    let target_h = (mon_h * 0.86).clamp(600.0, 820.0);
+                    let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+                        target_w, target_h,
+                    )));
+                }
+                let _ = window.center();
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![save_markdown_file, pick_save_path])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
