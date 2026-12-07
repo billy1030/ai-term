@@ -11,8 +11,50 @@ export interface HostProfile {
   private_key_path?: string | null;
   password?: string | null;
   group: string;
+  workspace?: string;
   notes: string;
   source?: "saved" | "ssh_config";
+}
+
+export interface WorkspaceInfo {
+  name: string;
+  is_global: boolean;
+  path: string;
+  has_system_prompt: boolean;
+  skill_count: number;
+  mcp_server_count: number;
+}
+
+export interface SkillMetadata {
+  name: string;
+  description: string;
+  scope: "global" | "workspace";
+  workspace?: string | null;
+  file_path: string;
+  triggers: string[];
+  disabled: boolean;
+  content?: string | null;
+}
+
+export interface MCPToolInfo {
+  server: string;
+  name: string;
+  description: string;
+  scope: "global" | "workspace";
+}
+
+export interface SkillProposal {
+  id: string;
+  kind: "skill" | "update_skill" | "rule";
+  name: string;
+  title: string;
+  description: string;
+  recommended_scope: "global" | "workspace";
+  triggers: string[];
+  rationale: string;
+  content: string;
+  existing_content?: string | null;
+  existing_scope?: "global" | "workspace" | null;
 }
 
 export interface SessionInfo {

@@ -12,20 +12,32 @@ from pydantic import BaseModel
 
 from aiterm.agent.session import AgentSession
 from aiterm.config.settings import get_default_config_path, get_settings
+from aiterm.mcp.manager import MCPScope, ScopedMCPManager
 from aiterm.providers.factory import get_provider
+from aiterm.skills.extractor import (
+    extract_skill_proposals,
+    read_review_history,
+    record_review_decision,
+)
+from aiterm.skills.manager import SkillManager, SkillScope
 from aiterm.ssh.hosts import HostManager, HostProfile
 from aiterm.ssh.session import ConnectRequest, SSHSessionManager
 from aiterm.storage.history import CommandHistoryStore
+from aiterm.workspaces.manager import WorkspaceManager
 
 ssh_manager = SSHSessionManager()
 host_manager = HostManager()
 history_store = CommandHistoryStore()
+workspace_manager = WorkspaceManager()
+skill_manager = SkillManager(workspace_manager)
+mcp_manager = ScopedMCPManager(workspace_manager)
 agent_sessions: Dict[str, AgentSession] = {}
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     yield
+    await mcp_manager.close_all()
     await ssh_manager.close_all()
 
 
@@ -46,6 +58,9 @@ def _get_or_create_agent(session_id: str) -> AgentSession:
             session_id=session_id,
             settings=get_settings(),
             history_store=history_store,
+            workspace_manager=workspace_manager,
+            skill_manager=skill_manager,
+            mcp_manager=mcp_manager,
         )
     return agent_sessions[session_id]
 
@@ -261,6 +276,200 @@ async def get_history(limit: int = Query(default=50, ge=1, le=500)) -> Dict[str,
 
 
 # ---------------------------------------------------------------------------
+# Workspaces, System Prompts, Skills, Scoped MCP, and Learn Skill
+# ---------------------------------------------------------------------------
+
+
+class CreateWorkspaceRequest(BaseModel):
+    name: str
+    system_prompt: str = ""
+
+
+class SavePromptRequest(BaseModel):
+    content: str
+
+
+class SaveSkillRequest(BaseModel):
+    name: str
+    content: str
+    scope: SkillScope = "workspace"
+
+
+class ToggleSkillRequest(BaseModel):
+    enabled: bool
+
+
+class SaveMcpRequest(BaseModel):
+    scope: MCPScope = "workspace"
+    config: Dict[str, Any]
+
+
+class LearnSkillRequest(BaseModel):
+    workspace: str = "workspace-linux"
+    user_hint: Optional[str] = None
+    provider: Optional[str] = None
+    model: Optional[str] = None
+
+
+class LearnSkillDecisionRequest(BaseModel):
+    id: str
+    kind: str  # skill | update_skill | rule
+    name: str
+    title: str
+    scope: SkillScope = "workspace"
+    decision: str  # accepted | rejected
+    content: str = ""
+
+
+@app.get("/api/workspaces")
+async def list_workspaces() -> Dict[str, Any]:
+    return {"workspaces": [w.model_dump() for w in workspace_manager.list_workspaces()]}
+
+
+@app.post("/api/workspaces")
+async def create_workspace(req: CreateWorkspaceRequest) -> Dict[str, Any]:
+    try:
+        info = workspace_manager.create_workspace(req.name, system_prompt=req.system_prompt)
+        return {"workspace": info.model_dump()}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/workspaces/{name}")
+async def delete_workspace(name: str) -> Dict[str, Any]:
+    try:
+        deleted = workspace_manager.delete_workspace(name)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Workspace not found")
+        return {"deleted": True}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/workspaces/{name}/prompt")
+async def get_workspace_prompt(name: str) -> Dict[str, Any]:
+    return {
+        "workspace": name,
+        "global_prompt": workspace_manager.get_system_prompt("global"),
+        "workspace_prompt": "" if name.lower() == "global" else workspace_manager.get_system_prompt(name),
+    }
+
+
+@app.put("/api/workspaces/{name}/prompt")
+async def save_workspace_prompt(name: str, req: SavePromptRequest) -> Dict[str, Any]:
+    path = workspace_manager.save_system_prompt(name, req.content)
+    return {"saved": True, "workspace": name, "path": str(path)}
+
+
+@app.get("/api/workspaces/{name}/skills")
+async def list_workspace_skills(name: str) -> Dict[str, Any]:
+    skills = skill_manager.list_skills(name, include_content=True)
+    return {"workspace": name, "skills": [s.model_dump() for s in skills]}
+
+
+@app.post("/api/workspaces/{name}/skills")
+async def save_workspace_skill(name: str, req: SaveSkillRequest) -> Dict[str, Any]:
+    saved = skill_manager.save_skill(req.name, req.content, scope=req.scope, workspace=name)
+    return {"skill": saved.model_dump()}
+
+
+@app.delete("/api/workspaces/{name}/skills/{skill_name}")
+async def delete_workspace_skill(
+    name: str, skill_name: str, scope: SkillScope = Query(default="workspace")
+) -> Dict[str, Any]:
+    deleted = skill_manager.delete_skill(skill_name, scope=scope, workspace=name)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    return {"deleted": True}
+
+
+@app.post("/api/workspaces/{name}/skills/{skill_name}/toggle")
+async def toggle_workspace_skill(name: str, skill_name: str, req: ToggleSkillRequest) -> Dict[str, Any]:
+    disabled = skill_manager.toggle_skill(skill_name, enabled=req.enabled, workspace=name)
+    return {"skill": skill_name, "disabled": disabled}
+
+
+@app.get("/api/workspaces/{name}/mcp")
+async def get_workspace_mcp(name: str) -> Dict[str, Any]:
+    global_cfg = mcp_manager.read_raw_config("global", "global")
+    ws_cfg = {} if name.lower() == "global" else mcp_manager.read_raw_config("workspace", name)
+    servers = mcp_manager.get_merged_servers(name)
+    tools = await mcp_manager.discover_tools(name, force_refresh=False)
+    return {
+        "workspace": name,
+        "global_config": global_cfg,
+        "workspace_config": ws_cfg,
+        "servers": [s.model_dump() for s in servers.values()],
+        "tools": [t.model_dump() for t in tools],
+    }
+
+
+@app.put("/api/workspaces/{name}/mcp")
+async def save_workspace_mcp(name: str, req: SaveMcpRequest) -> Dict[str, Any]:
+    mcp_manager.save_raw_config(req.scope, name, req.config)
+    tools = await mcp_manager.reload_scope(req.scope, name)
+    return {"saved": True, "tools": [t.model_dump() for t in tools]}
+
+
+@app.post("/api/workspaces/{name}/mcp/reload")
+async def reload_workspace_mcp(name: str) -> Dict[str, Any]:
+    await mcp_manager.reload_scope("global", "global")
+    tools = await mcp_manager.reload_scope("workspace", name)
+    return {"tools": [t.model_dump() for t in tools]}
+
+
+@app.post("/api/sessions/{session_id}/learn-skill")
+async def learn_skill_from_session(session_id: str, req: LearnSkillRequest) -> Dict[str, Any]:
+    agent = agent_sessions.get(session_id)
+    messages = agent.messages if agent else []
+    try:
+        result = await extract_skill_proposals(
+            messages=messages,
+            workspace=req.workspace,
+            ws_mgr=workspace_manager,
+            skill_mgr=skill_manager,
+            user_hint=req.user_hint,
+            provider_override=req.provider,
+            model_override=req.model,
+            settings=get_settings(),
+        )
+        return result.model_dump()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Learn skill failed: {exc}") from exc
+
+
+@app.post("/api/workspaces/{name}/learn-skill/decision")
+async def decide_learned_skill(name: str, req: LearnSkillDecisionRequest) -> Dict[str, Any]:
+    saved_path: Optional[str] = None
+    if req.decision == "accepted":
+        if req.kind == "rule":
+            target = "global" if req.scope == "global" else name
+            saved_path = str(workspace_manager.append_rule(target, req.title, req.content))
+        else:
+            saved = skill_manager.save_skill(req.name, req.content, scope=req.scope, workspace=name)
+            saved_path = saved.file_path
+
+    history = record_review_decision(
+        workspace_manager,
+        name,
+        {
+            "id": req.id,
+            "name": req.name,
+            "title": req.title,
+            "kind": req.kind,
+            "scope": req.scope,
+            "decision": req.decision,
+        },
+    )
+    return {"ok": True, "saved_path": saved_path, "history": history}
+
+
+@app.get("/api/workspaces/{name}/learn-skill/history")
+async def get_learn_skill_history(name: str) -> Dict[str, Any]:
+    return read_review_history(workspace_manager, name)
+
+
+# ---------------------------------------------------------------------------
 # WebSocket: Live SSH Terminal PTY
 # ---------------------------------------------------------------------------
 
@@ -354,6 +563,7 @@ async def ws_ai(websocket: WebSocket, session_id: str) -> None:
                         provider_override=msg.get("provider"),
                         model_override=msg.get("model"),
                         include_screen=msg.get("include_screen", True),
+                        workspace=str(msg.get("workspace") or "workspace-linux"),
                     )
                 )
             elif msg_type == "approve":

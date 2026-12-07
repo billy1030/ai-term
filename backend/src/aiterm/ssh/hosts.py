@@ -21,6 +21,7 @@ class HostProfile(BaseModel):
     private_key_path: Optional[str] = None
     password: Optional[str] = None
     group: str = "Default"
+    workspace: str = "workspace-linux"
     notes: str = ""
     source: Literal["saved", "ssh_config"] = "saved"
 

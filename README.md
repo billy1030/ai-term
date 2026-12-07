@@ -23,7 +23,10 @@ Designed for **both Linux/Unix servers and network devices**, reusing the multi-
   - Classifies commands into **`SAFE`**, **`MUTATING`**, and **`HIGH_RISK`** before execution.
   - Automatically redacts API keys, private keys, JWTs, database URIs, and passwords before sending terminal output to any AI provider.
 - **Multi-Provider LLM Support:** Supports any OpenAI-compatible API endpoint with automatic primary/fallback switching.
-- **Host Manager & SFTP Browser:** Saved host profiles (`~/.ssh/config` import, password/key/agent auth) and an integrated SFTP file browser (browse, upload, download, mkdir, delete).
+- **Global + Named Workspaces (`workspace-linux`, `workspace-ruckus`, custom):** Each workspace has its own `system_prompt.md`, scoped **Skills (`SKILL.md`)**, and scoped **MCP (`mcp.json`)** (stdio + HTTP/Streamable-HTTP) layered on top of Global scope, plus per-host default workspace binding.
+- **Learn Skill:** One-click session analysis in AI Assistant that extracts reusable `SKILL.md` skills or workspace rules from your troubleshooting sessions with human review and scope selection (`workspace` vs `global`).
+- **Built-In Zero-API-Key Web Search & Fetch (`@web-search`, `@web-fetch`):** Searches the web and reads documentation locally from your workstation (no API key needed) — works even when SSH'd into air-gapped network switches or servers.
+- **Host Manager & SFTP Browser:** Saved host profiles (`~/.ssh/config` import, password/key/agent auth, separated Connect/Edit/Delete with delete confirmation modal) and an integrated SFTP file browser (browse, upload, download, mkdir, delete).
 
 ---
 

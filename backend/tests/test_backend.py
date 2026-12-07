@@ -111,3 +111,100 @@ def test_fastapi_health_and_settings():
     data = settings_resp.json()
     assert "default_provider" in data
     assert "providers" in data
+
+
+def test_workspaces_skills_and_mcp_scoping(tmp_path: Path):
+    from aiterm.mcp.manager import ScopedMCPManager, extract_mcp_calls
+    from aiterm.skills.extractor import parse_json_from_llm
+    from aiterm.skills.manager import SkillManager
+    from aiterm.workspaces.manager import WorkspaceManager
+
+    ws_mgr = WorkspaceManager(root_dir=tmp_path)
+    names = [w.name for w in ws_mgr.list_workspaces()]
+    assert "global" in names
+    assert "workspace-linux" in names
+    assert "workspace-ruckus" in names
+
+    ws_mgr.create_workspace("workspace-cisco", system_prompt="Cisco IOS rules")
+    combined = ws_mgr.build_combined_system_prompt("workspace-cisco")
+    assert "Global Instructions" in combined
+    assert "Cisco IOS rules" in combined
+
+    # Skills: workspace overrides global
+    skill_mgr = SkillManager(ws_mgr)
+    skill_mgr.save_skill(
+        "health-check",
+        "---\nname: health-check\ndescription: Global check\ntriggers:\n  - health\n---\nGlobal body",
+        scope="global",
+        workspace="global",
+    )
+    skill_mgr.save_skill(
+        "health-check",
+        "---\nname: health-check\ndescription: Ruckus check\ntriggers:\n  - health\n---\nRuckus body",
+        scope="workspace",
+        workspace="workspace-ruckus",
+    )
+    ruckus_skills = {s.name: s for s in skill_mgr.list_skills("workspace-ruckus")}
+    assert "health-check" in ruckus_skills
+    assert ruckus_skills["health-check"].scope == "workspace"
+    assert "Ruckus body" in skill_mgr.build_skills_prompt("workspace-ruckus", "run health check")
+
+    # Toggle disabled
+    skill_mgr.toggle_skill("health-check", enabled=False, workspace="workspace-ruckus")
+    assert "Ruckus body" not in skill_mgr.build_skills_prompt("workspace-ruckus", "run health check")
+
+    # Scoped MCP config
+    mcp_mgr = ScopedMCPManager(ws_mgr)
+    mcp_mgr.save_raw_config("global", "global", {"mcpServers": {"web": {"command": "npx", "args": ["web"]}}})
+    mcp_mgr.save_raw_config("workspace", "workspace-ruckus", {"mcpServers": {"snmp": {"url": "http://localhost:9000/mcp"}}})
+    merged = mcp_mgr.get_merged_servers("workspace-ruckus")
+    assert "web" in merged and merged["web"].scope == "global"
+    assert "snmp" in merged and merged["snmp"].scope == "workspace"
+
+    calls = extract_mcp_calls('<mcp_call server="snmp" tool="get_oids">{"host":"10.0.0.1"}</mcp_call>')
+    assert calls == [("snmp", "get_oids", {"host": "10.0.0.1"})]
+
+    # Learn-skill JSON repair parser
+    parsed = parse_json_from_llm('<think>thinking</think>\n```json\n{"hasValue": true, "summary": "ok", "proposals": [],}\n```')
+    assert parsed["hasValue"] is True
+
+
+def test_web_tools_parsing_and_default_skills(tmp_path: Path):
+    from aiterm.skills.manager import SkillManager
+    from aiterm.skills.web_tools import (
+        _parse_ddg_html,
+        _rewrite_github_blob_url,
+        _unwrap_ddg_url,
+        extract_fetch_urls,
+        extract_web_search_queries,
+        html_to_clean_text,
+    )
+    from aiterm.workspaces.manager import WorkspaceManager
+
+    ws_mgr = WorkspaceManager(root_dir=tmp_path)
+    skill_mgr = SkillManager(ws_mgr)
+    names = {s.name for s in skill_mgr.list_skills("workspace-linux")}
+    assert "web-search" in names
+    assert "web-fetch" in names
+
+    assert extract_web_search_queries("Let me check <web_search>ruckus icx show vlan</web_search>") == [
+        "ruckus icx show vlan"
+    ]
+    assert extract_fetch_urls("<fetch_url>https://example.com/docs</fetch_url>") == [
+        "https://example.com/docs"
+    ]
+    assert (
+        _unwrap_ddg_url("//duckduckgo.com/l/?uddg=https%3A%2F%2Fdocs.example.com%2Fguide")
+        == "https://docs.example.com/guide"
+    )
+    assert (
+        _rewrite_github_blob_url("https://github.com/billy1030/ai-term/blob/main/README.md")
+        == "https://raw.githubusercontent.com/billy1030/ai-term/main/README.md"
+    )
+
+    sample_ddg = '<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com">Example Doc</a><a class="result__snippet">Helpful summary</a>'
+    parsed = _parse_ddg_html(sample_ddg, 5)
+    assert parsed == [("Example Doc", "https://example.com", "Helpful summary")]
+
+    clean = html_to_clean_text("<html><script>evil()</script><nav>Menu</nav><body><h1>Title</h1><p>Hello world</p></body></html>")
+    assert "Title" in clean and "Hello world" in clean and "evil()" not in clean and "Menu" not in clean

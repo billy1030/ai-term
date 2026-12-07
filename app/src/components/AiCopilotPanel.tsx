@@ -10,6 +10,8 @@ import {
   Download,
   Eye,
   FastForward,
+  GraduationCap,
+  Layers,
   Loader2,
   Play,
   Send,
@@ -27,12 +29,17 @@ import {
   WS_BASE,
   apiFetch,
 } from "../api";
+import { LearnSkillModal } from "./LearnSkillModal";
 
 interface AiCopilotPanelProps {
   sessionId: string;
   settings: SettingsInfo | null;
   selectedProvider: string;
   selectedModel: string;
+  workspace: string;
+  workspaces: string[];
+  onChangeWorkspace: (ws: string) => void;
+  onOpenWorkspaceManager: () => void;
 }
 
 const QUICK_PROMPTS = [
@@ -50,6 +57,8 @@ function formatAssistantContent(raw: string, hasProposals: boolean): string {
   text = text.replace(/<plan>[\s\S]*$/gi, "");
   // Strip <think>...</think>
   text = text.replace(/<think>[\s\S]*?<\/think>/gi, "");
+  // Strip raw built-in tool call XML tags (status messages already display them cleanly)
+  text = text.replace(/<(?:web_search|fetch_url|mcp_call\b[^>]*)>[\s\S]*?<\/(?:web_search|fetch_url|mcp_call)>/gi, "");
   // Strip executable ```bash/sh/shell blocks when rendered as interactive Proposal Cards
   if (hasProposals) {
     text = text.replace(/```(?:bash|sh|zsh|shell)\s*\n[\s\S]*?\n```/gi, "");
@@ -71,6 +80,10 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
   settings,
   selectedProvider,
   selectedModel,
+  workspace,
+  workspaces,
+  onChangeWorkspace,
+  onOpenWorkspaceManager,
 }) => {
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [plan, setPlan] = useState<PlanItem[]>([]);
@@ -83,6 +96,7 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
   const [editedCommands, setEditedCommands] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [screenPreview, setScreenPreview] = useState<string | null>(null);
+  const [showLearnModal, setShowLearnModal] = useState(false);
 
   const copyCommand = async (id: string, text: string) => {
     try {
@@ -270,6 +284,7 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
         auto_approve_safe: autoApproveSafe,
         provider: selectedProvider || null,
         model: selectedModel || null,
+        workspace,
       })
     );
   };
@@ -407,6 +422,13 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
           AI Assistant
         </span>
         <div style={{ display: "flex", gap: 4 }}>
+          <button
+            className="icon-btn"
+            onClick={() => setShowLearnModal(true)}
+            title="Learn Skill from this conversation"
+          >
+            <GraduationCap size={14} color="var(--accent)" />
+          </button>
           <button className="icon-btn" onClick={previewScreen} title="Inspect live screen sent to AI">
             <Eye size={13} />
           </button>
@@ -429,6 +451,37 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
       </div>
 
       <div className="ai-controls">
+        <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+          <button
+            className="icon-btn"
+            style={{ padding: "2px 4px" }}
+            onClick={onOpenWorkspaceManager}
+            title="Manage Workspaces, System Prompts, Skills & MCP"
+          >
+            <Layers size={13} color="var(--accent)" />
+          </button>
+          <select
+            value={workspace}
+            onChange={(e) => onChangeWorkspace(e.target.value)}
+            title="Active Workspace (Prompt + Skills + MCP)"
+            style={{
+              padding: "2px 6px",
+              fontSize: 11.5,
+              background: "var(--bg-1)",
+              color: "var(--accent)",
+              border: "1px solid var(--border)",
+              borderRadius: 5,
+            }}
+          >
+            {(workspaces.length ? workspaces : ["workspace-linux", "workspace-ruckus", "global"]).map(
+              (ws) => (
+                <option key={ws} value={ws}>
+                  {ws}
+                </option>
+              )
+            )}
+          </select>
+        </div>
         <label className="toggle-label" title="Automatically attach live terminal screen to each message">
           <input
             type="checkbox"
@@ -742,6 +795,15 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
             </pre>
           </div>
         </div>
+      )}
+      {showLearnModal && (
+        <LearnSkillModal
+          sessionId={sessionId}
+          workspace={workspace}
+          selectedProvider={selectedProvider}
+          selectedModel={selectedModel}
+          onClose={() => setShowLearnModal(false)}
+        />
       )}
     </div>
   );

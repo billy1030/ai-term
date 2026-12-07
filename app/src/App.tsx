@@ -2,8 +2,10 @@ import React, { useEffect, useState } from "react";
 import {
   FolderOpen,
   Import,
+  Layers,
   Palette,
   PanelLeft,
+  Pencil,
   Plug,
   Plus,
   Server,
@@ -13,12 +15,13 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { HostProfile, SessionInfo, SettingsInfo, apiFetch } from "./api";
+import { HostProfile, SessionInfo, SettingsInfo, WorkspaceInfo, apiFetch } from "./api";
 import { THEMES, ThemeId, getTheme } from "./themes";
 import { TerminalPane } from "./components/TerminalPane";
 import { SftpPanel } from "./components/SftpPanel";
 import { AiCopilotPanel } from "./components/AiCopilotPanel";
 import { HostModal } from "./components/HostModal";
+import { WorkspaceManagerModal } from "./components/WorkspaceManagerModal";
 
 export default function App() {
   const [backendReady, setBackendReady] = useState(false);
@@ -26,6 +29,13 @@ export default function App() {
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [settings, setSettings] = useState<SettingsInfo | null>(null);
+  const [workspaces, setWorkspaces] = useState<string[]>(["workspace-linux", "workspace-ruckus", "global"]);
+  const [defaultWorkspace, setDefaultWorkspace] = useState<string>(
+    () => localStorage.getItem("aiterm_workspace") || "workspace-linux"
+  );
+  const [sessionWorkspaces, setSessionWorkspaces] = useState<Record<string, string>>({});
+  const [showWorkspaceModal, setShowWorkspaceModal] = useState(false);
+  const [hostPendingDelete, setHostPendingDelete] = useState<HostProfile | null>(null);
 
   const [showSidebar, setShowSidebar] = useState(true);
   const [showSftp, setShowSftp] = useState(false);
@@ -133,18 +143,33 @@ export default function App() {
 
   const refreshAll = async () => {
     try {
-      const [hRes, sRes, cfgRes] = await Promise.all([
+      const [hRes, sRes, cfgRes, wsRes] = await Promise.all([
         apiFetch<{ hosts: HostProfile[] }>("/api/hosts"),
         apiFetch<{ sessions: SessionInfo[] }>("/api/sessions"),
         apiFetch<SettingsInfo>("/api/settings"),
+        apiFetch<{ workspaces: WorkspaceInfo[] }>("/api/workspaces"),
       ]);
       setHosts(hRes.hosts);
       setSessions(sRes.sessions);
       setSettings(cfgRes);
+      const wsNames = (wsRes.workspaces || []).map((w) => w.name);
+      if (wsNames.length > 0) setWorkspaces(wsNames);
       setSelectedProvider((prev) => prev || cfgRes.default_provider);
       setSelectedModel((prev) => prev || cfgRes.model);
     } catch {
       // ignore initial race
+    }
+  };
+
+  const activeWorkspace = activeSessionId
+    ? sessionWorkspaces[activeSessionId] || defaultWorkspace
+    : defaultWorkspace;
+
+  const setActiveWorkspace = (ws: string) => {
+    setDefaultWorkspace(ws);
+    localStorage.setItem("aiterm_workspace", ws);
+    if (activeSessionId) {
+      setSessionWorkspaces((prev) => ({ ...prev, [activeSessionId]: ws }));
     }
   };
 
@@ -164,6 +189,7 @@ export default function App() {
           private_key_path: profile.private_key_path,
           password: profile.password,
           group: profile.group,
+          workspace: profile.workspace || defaultWorkspace,
           notes: profile.notes,
         }),
       });
@@ -183,8 +209,10 @@ export default function App() {
     });
 
     await refreshAll();
+    const targetWs = profile.workspace || defaultWorkspace;
+    setSessionWorkspaces((prev) => ({ ...prev, [res.session.session_id]: targetWs }));
     setActiveSessionId(res.session.session_id);
-    notify(`Connected to ${res.session.username}@${res.session.host}`);
+    notify(`Connected to ${res.session.username}@${res.session.host} (${targetWs})`);
   };
 
   const handleQuickConnectHost = async (host: HostProfile) => {
@@ -232,9 +260,11 @@ export default function App() {
     }
   };
 
-  const handleDeleteHost = async (hostId: string) => {
-    await apiFetch(`/api/hosts/${hostId}`, { method: "DELETE" });
-    setHosts((prev) => prev.filter((h) => h.id !== hostId));
+  const handleDeleteHost = async (host: HostProfile) => {
+    await apiFetch(`/api/hosts/${host.id}`, { method: "DELETE" });
+    setHosts((prev) => prev.filter((h) => h.id !== host.id));
+    setHostPendingDelete(null);
+    notify(`Deleted host "${host.name}"`);
   };
 
   const handleTestProvider = async () => {
@@ -311,6 +341,13 @@ export default function App() {
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <button
+            className="icon-btn"
+            onClick={() => setShowWorkspaceModal(true)}
+            title="Workspaces, System Prompts, Skills & MCP"
+          >
+            <Layers size={14} color="var(--accent)" /> Workspaces
+          </button>
           <button
             className={`icon-btn ${showSftp ? "active" : ""}`}
             onClick={() => setShowSftp((v) => !v)}
@@ -413,27 +450,60 @@ export default function App() {
                         <Server size={12} style={{ marginRight: 5, verticalAlign: -1 }} />
                         {h.name}
                       </span>
-                      <div style={{ display: "flex", gap: 2 }}>
+                      {h.workspace && (
+                        <span
+                          style={{
+                            fontSize: 9.5,
+                            padding: "1px 5px",
+                            borderRadius: 999,
+                            background: "var(--bg-3)",
+                            color: "var(--accent)",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {h.workspace.replace(/^workspace-/, "")}
+                        </span>
+                      )}
+                    </div>
+                    <div className="host-meta">
+                      {h.username}@{h.host}:{h.port} ({h.auth_type})
+                    </div>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        marginTop: 5,
+                        paddingTop: 5,
+                        borderTop: "1px solid rgba(255, 255, 255, 0.05)",
+                      }}
+                    >
+                      <button
+                        className="btn-primary"
+                        style={{ padding: "3px 9px", fontSize: 11 }}
+                        onClick={() => handleQuickConnectHost(h)}
+                        title={`Connect to ${h.name}`}
+                      >
+                        <Plug size={11} /> Connect
+                      </button>
+                      <div style={{ display: "flex", gap: 4 }}>
                         <button
                           className="icon-btn"
-                          style={{ padding: 3, color: "var(--accent)" }}
-                          onClick={() => handleQuickConnectHost(h)}
-                          title="Connect"
+                          style={{ padding: 4 }}
+                          onClick={() => setHostModalInitial(h)}
+                          title={`Edit ${h.name}`}
                         >
-                          <Plug size={13} />
+                          <Pencil size={12} />
                         </button>
                         <button
                           className="icon-btn"
-                          style={{ padding: 3, color: "#f87171" }}
-                          onClick={() => handleDeleteHost(h.id)}
-                          title="Delete"
+                          style={{ padding: 4, color: "#f87171" }}
+                          onClick={() => setHostPendingDelete(h)}
+                          title={`Delete ${h.name}`}
                         >
                           <Trash2 size={12} />
                         </button>
                       </div>
-                    </div>
-                    <div className="host-meta">
-                      {h.username}@{h.host}:{h.port} ({h.auth_type})
                     </div>
                   </div>
                 ))
@@ -515,6 +585,10 @@ export default function App() {
                 settings={settings}
                 selectedProvider={selectedProvider}
                 selectedModel={selectedModel}
+                workspace={activeWorkspace}
+                workspaces={workspaces}
+                onChangeWorkspace={setActiveWorkspace}
+                onOpenWorkspaceManager={() => setShowWorkspaceModal(true)}
               />
             </div>
           </>
@@ -525,9 +599,60 @@ export default function App() {
       {hostModalInitial !== null && (
         <HostModal
           initial={hostModalInitial}
+          workspaces={workspaces}
           onClose={() => setHostModalInitial(null)}
           onConnect={handleConnect}
         />
+      )}
+
+      {/* Workspace / Prompts / Skills / MCP Manager Modal */}
+      {showWorkspaceModal && (
+        <WorkspaceManagerModal
+          activeWorkspace={activeWorkspace}
+          onSelectWorkspace={setActiveWorkspace}
+          onWorkspacesChanged={refreshAll}
+          onClose={() => setShowWorkspaceModal(false)}
+        />
+      )}
+
+      {/* Delete Host Confirmation Modal */}
+      {hostPendingDelete && (
+        <div className="modal-backdrop" onClick={() => setHostPendingDelete(null)}>
+          <div className="modal-card" style={{ width: 380 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <h3 style={{ margin: 0, fontSize: 15, color: "#f87171" }}>Delete SSH Host?</h3>
+              <button className="icon-btn" onClick={() => setHostPendingDelete(null)}>
+                <X size={15} />
+              </button>
+            </div>
+            <div style={{ fontSize: 12.5, color: "var(--text-1)", lineHeight: 1.5 }}>
+              Are you sure you want to remove{" "}
+              <strong>{hostPendingDelete.name}</strong> (
+              <code>
+                {hostPendingDelete.username}@{hostPendingDelete.host}:{hostPendingDelete.port}
+              </code>
+              ) from your saved hosts?
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button className="btn-secondary" onClick={() => setHostPendingDelete(null)}>
+                Cancel
+              </button>
+              <button
+                style={{
+                  background: "#dc2626",
+                  color: "#fff",
+                  padding: "6px 12px",
+                  borderRadius: 6,
+                  fontWeight: 600,
+                  fontSize: 12,
+                }}
+                onClick={() => handleDeleteHost(hostPendingDelete)}
+              >
+                Delete Host
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Settings Modal */}

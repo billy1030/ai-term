@@ -6,14 +6,23 @@ import uuid
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from aiterm.config.settings import AitermSettings, get_settings
+from aiterm.mcp.manager import ScopedMCPManager, extract_mcp_calls
 from aiterm.privacy.guard import PrivacyGuard
 from aiterm.providers.base import BaseProvider, ChatMessage
 from aiterm.providers.factory import get_provider
 from aiterm.providers.prompts import SYSTEM_PROMPT_SSH_AGENT
 from aiterm.providers.schema import extract_bash_commands, extract_plan
 from aiterm.safety.classifier import RiskLevel, classify_risk
+from aiterm.skills.manager import SkillManager
+from aiterm.skills.web_tools import (
+    extract_fetch_urls,
+    extract_web_search_queries,
+    web_fetch,
+    web_search,
+)
 from aiterm.ssh.session import SSHSession
 from aiterm.storage.history import CommandHistoryStore
+from aiterm.workspaces.manager import WorkspaceManager
 
 EventSender = Callable[[Dict[str, Any]], Awaitable[None]]
 
@@ -32,10 +41,16 @@ class AgentSession:
         session_id: str,
         settings: Optional[AitermSettings] = None,
         history_store: Optional[CommandHistoryStore] = None,
+        workspace_manager: Optional[WorkspaceManager] = None,
+        skill_manager: Optional[SkillManager] = None,
+        mcp_manager: Optional[ScopedMCPManager] = None,
     ) -> None:
         self.session_id = session_id
         self.settings = settings or get_settings()
         self.history_store = history_store
+        self.workspace_manager = workspace_manager
+        self.skill_manager = skill_manager
+        self.mcp_manager = mcp_manager
         self.messages: List[ChatMessage] = []
         self._pending_approvals: Dict[str, asyncio.Future[ApprovalDecision]] = {}
         self._cancel_requested = False
@@ -57,11 +72,35 @@ class AgentSession:
             return True
         return False
 
-    def _build_system_prompt(self, ssh_session: SSHSession) -> str:
+    async def _build_system_prompt(
+        self,
+        ssh_session: SSHSession,
+        workspace: str = "global",
+        user_message: str = "",
+    ) -> str:
         base = SYSTEM_PROMPT_SSH_AGENT
         if self.settings.general.system_prompt:
-            base += f"\n\nADDITIONAL USER INSTRUCTIONS:\n{self.settings.general.system_prompt}"
-        base += f"\n\nACTIVE SSH TARGET: {ssh_session.username}@{ssh_session.host}:{ssh_session.port} (tab: {ssh_session.name})"
+            base += f"\n\nADDITIONAL CONFIG INSTRUCTIONS:\n{self.settings.general.system_prompt}"
+        if self.workspace_manager:
+            ws_prompt = self.workspace_manager.build_combined_system_prompt(workspace)
+            if ws_prompt:
+                base += f"\n\n{ws_prompt}"
+        if self.skill_manager:
+            skills_block = self.skill_manager.build_skills_prompt(workspace, user_message)
+            if skills_block:
+                base += f"\n\n{skills_block}"
+        if self.mcp_manager:
+            try:
+                tools = await self.mcp_manager.discover_tools(workspace)
+                mcp_block = self.mcp_manager.format_mcp_prompt(tools)
+                if mcp_block:
+                    base += f"\n\n{mcp_block}"
+            except Exception:
+                pass
+        base += (
+            f"\n\nACTIVE WORKSPACE: {workspace}"
+            f"\nACTIVE SSH TARGET: {ssh_session.username}@{ssh_session.host}:{ssh_session.port} (tab: {ssh_session.name})"
+        )
         return base
 
     def _resolve_provider(
@@ -123,6 +162,7 @@ class AgentSession:
         provider_override: Optional[str] = None,
         model_override: Optional[str] = None,
         include_screen: bool = True,
+        workspace: str = "global",
     ) -> None:
         self._cancel_requested = False
         self.settings = get_settings()
@@ -150,7 +190,9 @@ class AgentSession:
         if len(self.messages) > 40:
             self.messages = self.messages[-40:]
 
-        system_prompt = self._build_system_prompt(ssh_session)
+        system_prompt = await self._build_system_prompt(
+            ssh_session, workspace=workspace, user_message=user_message
+        )
         max_steps = self.settings.general.max_agent_steps
         steps = 0
         used_provider = provider_override or self.settings.general.default_provider
@@ -180,6 +222,49 @@ class AgentSession:
 
                 if self._cancel_requested:
                     break
+
+                # Execute any built-in local workstation web tools (<web_search>, <fetch_url>) & MCP calls
+                tool_feedback_parts: List[str] = []
+
+                for query in extract_web_search_queries(full_reply)[:2]:
+                    await send_event({"type": "status", "message": f"Searching web: {query}"})
+                    results_txt = await web_search(query)
+                    tool_feedback_parts.append(
+                        f'<web_search_results untrusted="true" query="{query}">\n{results_txt}\n</web_search_results>'
+                    )
+
+                for target_url in extract_fetch_urls(full_reply)[:2]:
+                    await send_event({"type": "status", "message": f"Fetching URL: {target_url}"})
+                    page_txt = await web_fetch(target_url)
+                    tool_feedback_parts.append(
+                        f'<web_content untrusted="true" url="{target_url}">\n{page_txt}\n</web_content>'
+                    )
+
+                mcp_calls = extract_mcp_calls(full_reply) if self.mcp_manager else []
+                if mcp_calls and self.mcp_manager:
+                    for server_name, tool_name, tool_args in mcp_calls[:2]:
+                        await send_event(
+                            {
+                                "type": "status",
+                                "message": f"Calling MCP tool {server_name}.{tool_name}...",
+                            }
+                        )
+                        try:
+                            mcp_out = await self.mcp_manager.call_tool(
+                                workspace, server_name, tool_name, tool_args
+                            )
+                            mcp_out = PrivacyGuard.redact_credentials(mcp_out[:12000])
+                        except Exception as mcp_exc:
+                            mcp_out = f"MCP call error: {mcp_exc}"
+                        tool_feedback_parts.append(
+                            f'<mcp_output untrusted="true" server="{server_name}" tool="{tool_name}">\n{mcp_out}\n</mcp_output>'
+                        )
+
+                if tool_feedback_parts:
+                    self.messages.append(
+                        ChatMessage(role="user", content="\n\n".join(tool_feedback_parts))
+                    )
+                    continue
 
                 # Extract executable ```bash command proposals
                 proposals = extract_bash_commands(full_reply)

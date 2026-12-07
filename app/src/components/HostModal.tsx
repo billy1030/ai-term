@@ -4,11 +4,12 @@ import { HostProfile } from "../api";
 
 interface HostModalProps {
   initial?: Partial<HostProfile>;
+  workspaces: string[];
   onClose: () => void;
   onConnect: (profile: Omit<HostProfile, "id"> & { id?: string; saveProfile: boolean }) => Promise<void>;
 }
 
-export const HostModal: React.FC<HostModalProps> = ({ initial, onClose, onConnect }) => {
+export const HostModal: React.FC<HostModalProps> = ({ initial, workspaces, onClose, onConnect }) => {
   const [name, setName] = useState(initial?.name || "");
   const [host, setHost] = useState(initial?.host || "");
   const [port, setPort] = useState(initial?.port || 22);
@@ -18,6 +19,7 @@ export const HostModal: React.FC<HostModalProps> = ({ initial, onClose, onConnec
   );
   const [password, setPassword] = useState(initial?.password || "");
   const [privateKeyPath, setPrivateKeyPath] = useState(initial?.private_key_path || "~/.ssh/id_ed25519");
+  const [workspace, setWorkspace] = useState(initial?.workspace || workspaces[0] || "workspace-linux");
   const [saveProfile, setSaveProfile] = useState(true);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -41,6 +43,7 @@ export const HostModal: React.FC<HostModalProps> = ({ initial, onClose, onConnec
         password: authType === "password" ? password : null,
         private_key_path: authType === "key" ? privateKeyPath.trim() : null,
         group: initial?.group || "Default",
+        workspace,
         notes: initial?.notes || "",
         saveProfile,
       });
@@ -134,6 +137,19 @@ export const HostModal: React.FC<HostModalProps> = ({ initial, onClose, onConnec
               />
             </div>
           )}
+
+          <div className="form-field full">
+            <label>Default AI Workspace</label>
+            <select value={workspace} onChange={(e) => setWorkspace(e.target.value)}>
+              {(workspaces.length ? workspaces : ["workspace-linux", "workspace-ruckus", "global"]).map(
+                (ws) => (
+                  <option key={ws} value={ws}>
+                    {ws}
+                  </option>
+                )
+              )}
+            </select>
+          </div>
 
           <div className="form-field full">
             <label className="toggle-label">
