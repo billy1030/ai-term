@@ -2,7 +2,7 @@
 
 <a href="https://buymeacoffee.com/billy1030" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" height="50"></a>
 
-Desktop SSH terminal app with built-in AI assistance for Linux servers and network devices.
+Desktop SSH terminal app with a built-in AI assistant that connects to multiple remote hosts in one session — built for Linux servers and network devices.
 
 ![AI Term Demo](docs/assets/demo.jpg)
 
