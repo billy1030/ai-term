@@ -72,6 +72,16 @@ model = "your-fallback-model-name"
 
 ---
 
+## Multi-Host: Link Remote Hosts into One AI Session
+
+1. **Connect 2 or more hosts** from the left **SSH Hosts** sidebar (or **`+ New SSH`** in the top bar) — each host opens in its own tab.
+2. In the **AI Assistant** panel, use the **`Link Hosts:`** bar to click **`+ <HostName>`** for any other open SSH tab you want included (linked hosts highlight as **`✓ <HostName>`**).
+3. Ask the AI to compare configs, diagnose cross-host connectivity, or migrate policies between devices:
+   - The AI receives labeled live terminal screens (`<terminal_screen host="...">`) from **all linked hosts**.
+   - Every **Command Proposal Card** shows an **`@ <HostName>`** target selector so you can verify or change which remote host executes each command before clicking **Run** or **Run All**.
+
+---
+
 ## License
 
 MIT License.
