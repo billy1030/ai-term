@@ -64,6 +64,19 @@ export default function App() {
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [paletteIndex, setPaletteIndex] = useState(0);
+  const [hostSearch, setHostSearch] = useState("");
+
+  const filteredHosts = React.useMemo(() => {
+    const q = hostSearch.trim().toLowerCase();
+    if (!q) return hosts;
+    return hosts.filter(
+      (h) =>
+        h.name.toLowerCase().includes(q) ||
+        h.host.toLowerCase().includes(q) ||
+        h.username.toLowerCase().includes(q) ||
+        (h.workspace || "").toLowerCase().includes(q)
+    );
+  }, [hosts, hostSearch]);
 
   useEffect(() => {
     try {
@@ -694,6 +707,47 @@ export default function App() {
               </div>
             </div>
 
+            <div style={{ padding: "6px 8px 4px", borderBottom: "1px solid var(--border)", flexShrink: 0 }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  background: "var(--bg-0)",
+                  border: "1px solid var(--border)",
+                  borderRadius: 6,
+                  padding: "3px 7px",
+                }}
+              >
+                <Search size={12} color="var(--text-2)" />
+                <input
+                  value={hostSearch}
+                  onChange={(e) => setHostSearch(e.target.value)}
+                  placeholder="Search hosts..."
+                  style={{
+                    flex: 1,
+                    border: "none",
+                    background: "transparent",
+                    padding: "2px 0",
+                    fontSize: 11.5,
+                    color: "var(--text-0)",
+                    outline: "none",
+                    minWidth: 0,
+                  }}
+                />
+                {hostSearch && (
+                  <button
+                    className="icon-btn"
+                    style={{ padding: 1 }}
+                    onClick={() => setHostSearch("")}
+                    title="Clear search"
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
+            </div>
+
             <div className="hosts-list">
               {/* Multi-Host Launch Groups */}
               <div
@@ -701,6 +755,7 @@ export default function App() {
                   marginBottom: 8,
                   paddingBottom: 8,
                   borderBottom: "1px solid var(--border)",
+                  flexShrink: 0,
                 }}
               >
                 <div
@@ -803,8 +858,12 @@ export default function App() {
                   No saved hosts yet. Click <strong>+</strong> to add one or import{" "}
                   <code>~/.ssh/config</code>.
                 </div>
+              ) : filteredHosts.length === 0 ? (
+                <div style={{ color: "var(--text-2)", fontSize: 12, padding: 8 }}>
+                  No hosts match &ldquo;{hostSearch}&rdquo;.
+                </div>
               ) : (
-                hosts.map((h) => (
+                filteredHosts.map((h) => (
                   <div key={h.id} className="host-card">
                     <div className="host-card-top">
                       <span className="host-name" title={h.name}>
