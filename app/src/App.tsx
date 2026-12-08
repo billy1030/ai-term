@@ -1,11 +1,15 @@
 import React, { useEffect, useState } from "react";
 import {
+  ChevronDown,
+  ChevronRight,
   FolderOpen,
   Import,
   Layers,
   Link2,
   Palette,
   PanelLeft,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Play,
   Plug,
@@ -65,6 +69,12 @@ export default function App() {
   const [paletteQuery, setPaletteQuery] = useState("");
   const [paletteIndex, setPaletteIndex] = useState(0);
   const [hostSearch, setHostSearch] = useState("");
+  const [expandedHostIds, setExpandedHostIds] = useState<Record<string, boolean>>({});
+  const [showLaunchGroups, setShowLaunchGroups] = useState(false);
+
+  const toggleHostExpanded = (id: string) => {
+    setExpandedHostIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
 
   const filteredHosts = React.useMemo(() => {
     const q = hostSearch.trim().toLowerCase();
@@ -681,15 +691,43 @@ export default function App() {
 
       {/* Main 3-Pane Workspace */}
       <main className="workspace">
+        {/* Collapsed Left Sidebar Expand Rail */}
+        {!showSidebar && (
+          <div
+            style={{
+              width: 28,
+              background: "var(--bg-1)",
+              borderRight: "1px solid var(--border)",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              paddingTop: 10,
+              flexShrink: 0,
+            }}
+          >
+            <button
+              className="icon-btn"
+              style={{ padding: 4 }}
+              onClick={() => setShowSidebar(true)}
+              title="Expand SSH Hosts Sidebar"
+              data-tooltip="Expand Hosts Sidebar"
+              data-tooltip-align="left"
+            >
+              <PanelLeftOpen size={15} color="var(--accent)" />
+            </button>
+          </div>
+        )}
+
         {/* Left Hosts Sidebar */}
         {showSidebar && (
           <>
             <aside className="sidebar" style={{ width: sidebarWidth }}>
             <div className="pane-header">
               <span>SSH Hosts</span>
-              <div style={{ display: "flex", gap: 4 }}>
+              <div style={{ display: "flex", gap: 3 }}>
                 <button
                   className="icon-btn"
+                  style={{ padding: 4 }}
                   onClick={handleImportSshConfig}
                   title="Import ~/.ssh/config"
                   data-tooltip="Import ~/.ssh/config"
@@ -698,11 +736,21 @@ export default function App() {
                 </button>
                 <button
                   className="icon-btn"
+                  style={{ padding: 4 }}
                   onClick={() => setHostModalInitial({})}
                   title="Add Host"
                   data-tooltip="Add new SSH host"
                 >
                   <Plus size={14} />
+                </button>
+                <button
+                  className="icon-btn"
+                  style={{ padding: 4 }}
+                  onClick={() => setShowSidebar(false)}
+                  title="Collapse SSH Hosts Sidebar"
+                  data-tooltip="Collapse sidebar"
+                >
+                  <PanelLeftClose size={14} />
                 </button>
               </div>
             </div>
@@ -749,11 +797,11 @@ export default function App() {
             </div>
 
             <div className="hosts-list">
-              {/* Multi-Host Launch Groups */}
+              {/* Multi-Host Launch Groups (collapsible) */}
               <div
                 style={{
-                  marginBottom: 8,
-                  paddingBottom: 8,
+                  marginBottom: 6,
+                  paddingBottom: 6,
                   borderBottom: "1px solid var(--border)",
                   flexShrink: 0,
                 }}
@@ -768,19 +816,34 @@ export default function App() {
                     color: "var(--text-2)",
                     textTransform: "uppercase",
                     letterSpacing: "0.04em",
-                    marginBottom: 6,
+                    marginBottom: showLaunchGroups ? 6 : 0,
                     padding: "0 2px",
                   }}
                 >
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  <button
+                    onClick={() => setShowLaunchGroups((v) => !v)}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 4,
+                      color: "var(--text-2)",
+                      fontSize: 10.5,
+                      fontWeight: 600,
+                      textTransform: "uppercase",
+                      letterSpacing: "0.04em",
+                    }}
+                  >
+                    {showLaunchGroups ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                     <Link2 size={11} color="var(--accent)" /> Launch Groups
-                  </span>
+                    {launchGroups.length > 0 ? ` (${launchGroups.length})` : ""}
+                  </button>
                   <button
                     className="icon-btn"
                     style={{ padding: "1px 5px", fontSize: 10.5 }}
                     onClick={() => {
                       setNewGroupName("");
                       setNewGroupHostIds([]);
+                      setShowLaunchGroups(true);
                       setShowGroupModal(true);
                     }}
                     disabled={hosts.length < 2}
@@ -789,7 +852,7 @@ export default function App() {
                     <Plus size={11} /> New
                   </button>
                 </div>
-                {launchGroups.length === 0 ? (
+                {showLaunchGroups && (launchGroups.length === 0 ? (
                   <div style={{ fontSize: 11, color: "var(--text-2)", padding: "2px 4px" }}>
                     Group 2+ hosts to connect & auto-link in one click.
                   </div>
@@ -850,7 +913,7 @@ export default function App() {
                       );
                     })}
                   </div>
-                )}
+                ))}
               </div>
 
               {hosts.length === 0 ? (
@@ -863,70 +926,112 @@ export default function App() {
                   No hosts match &ldquo;{hostSearch}&rdquo;.
                 </div>
               ) : (
-                filteredHosts.map((h) => (
-                  <div key={h.id} className="host-card">
-                    <div className="host-card-top">
-                      <span className="host-name" title={h.name}>
-                        <Server size={12} style={{ marginRight: 5, verticalAlign: -1 }} />
-                        {h.name}
-                      </span>
-                      {h.workspace && (
-                        <span
-                          style={{
-                            fontSize: 9.5,
-                            padding: "1px 5px",
-                            borderRadius: 999,
-                            background: "var(--bg-3)",
-                            color: "var(--accent)",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {h.workspace.replace(/^workspace-/, "")}
-                        </span>
-                      )}
-                    </div>
-                    <div className="host-meta">
-                      {h.username}@{h.host}:{h.port} ({h.auth_type})
-                    </div>
+                filteredHosts.map((h) => {
+                  const isExpanded = Boolean(expandedHostIds[h.id]);
+                  return (
                     <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        marginTop: 5,
-                        paddingTop: 5,
-                        borderTop: "1px solid rgba(255, 255, 255, 0.05)",
-                      }}
+                      key={h.id}
+                      className="host-card"
+                      style={{ padding: isExpanded ? "8px 9px" : "6px 8px" }}
                     >
-                      <button
-                        className="btn-primary"
-                        style={{ padding: "3px 9px", fontSize: 11 }}
-                        onClick={() => handleQuickConnectHost(h)}
-                        title={`Connect to ${h.name}`}
-                      >
-                        <Plug size={11} /> Connect
-                      </button>
-                      <div style={{ display: "flex", gap: 4 }}>
+                      <div className="host-card-top">
                         <button
-                          className="icon-btn"
-                          style={{ padding: 4 }}
-                          onClick={() => setHostModalInitial(h)}
-                          title={`Edit ${h.name}`}
+                          onClick={() => toggleHostExpanded(h.id)}
+                          className="host-name"
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 4,
+                            flex: 1,
+                            minWidth: 0,
+                            textAlign: "left",
+                            cursor: "pointer",
+                          }}
+                          title={`${h.name} (${h.username}@${h.host}:${h.port}) — click to ${isExpanded ? "collapse" : "expand"} details`}
                         >
-                          <Pencil size={12} />
+                          {isExpanded ? (
+                            <ChevronDown size={12} style={{ flexShrink: 0, color: "var(--text-2)" }} />
+                          ) : (
+                            <ChevronRight size={12} style={{ flexShrink: 0, color: "var(--text-2)" }} />
+                          )}
+                          <Server size={12} style={{ flexShrink: 0 }} />
+                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {h.name}
+                          </span>
                         </button>
                         <button
-                          className="icon-btn"
-                          style={{ padding: 4, color: "#f87171" }}
-                          onClick={() => setHostPendingDelete(h)}
-                          title={`Delete ${h.name}`}
+                          className="btn-primary"
+                          style={{ padding: "3px 8px", fontSize: 11, flexShrink: 0 }}
+                          onClick={() => handleQuickConnectHost(h)}
+                          title={`Connect to ${h.name}`}
                         >
-                          <Trash2 size={12} />
+                          <Plug size={11} /> Connect
                         </button>
                       </div>
+
+                      {isExpanded && (
+                        <>
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 6,
+                              marginTop: 4,
+                              paddingTop: 5,
+                              borderTop: "1px solid rgba(255, 255, 255, 0.06)",
+                            }}
+                          >
+                            <div className="host-meta" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {h.username}@{h.host}:{h.port} ({h.auth_type})
+                            </div>
+                            {h.workspace && (
+                              <span
+                                style={{
+                                  fontSize: 9.5,
+                                  padding: "1px 5px",
+                                  borderRadius: 999,
+                                  background: "var(--bg-3)",
+                                  color: "var(--accent)",
+                                  whiteSpace: "nowrap",
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {h.workspace.replace(/^workspace-/, "")}
+                              </span>
+                            )}
+                          </div>
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "flex-end",
+                              gap: 4,
+                              marginTop: 2,
+                            }}
+                          >
+                            <button
+                              className="btn-secondary"
+                              style={{ padding: "2px 7px", fontSize: 11 }}
+                              onClick={() => setHostModalInitial(h)}
+                              title={`Edit ${h.name}`}
+                            >
+                              <Pencil size={11} /> Edit
+                            </button>
+                            <button
+                              className="btn-secondary"
+                              style={{ padding: "2px 7px", fontSize: 11, color: "#f87171" }}
+                              onClick={() => setHostPendingDelete(h)}
+                              title={`Delete ${h.name}`}
+                            >
+                              <Trash2 size={11} /> Delete
+                            </button>
+                          </div>
+                        </>
+                      )}
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </aside>
