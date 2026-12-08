@@ -2,7 +2,11 @@
 
 import asyncio
 import json
+import shutil
+import zipfile
 from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
@@ -11,7 +15,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from aiterm.agent.session import AgentSession
-from aiterm.config.settings import get_default_config_path, get_settings
+from aiterm.config.settings import get_default_config_dir, get_default_config_path, get_settings
 from aiterm.mcp.manager import MCPScope, ScopedMCPManager
 from aiterm.providers.factory import get_provider
 from aiterm.skills.extractor import (
@@ -572,6 +576,137 @@ async def sftp_save_local(session_id: str, req: SftpPathRequest) -> Dict[str, An
         return {"saved": True, "path": str(target), "filename": target.name}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"SFTP download failed: {exc}") from exc
+
+
+class BackupExportRequest(BaseModel):
+    dest_path: Optional[str] = None
+    include_config_toml: bool = True
+    ui_state: Optional[Dict[str, Any]] = None
+
+
+class BackupImportRequest(BaseModel):
+    src_path: str
+    restore_config_toml: bool = True
+
+
+@app.post("/api/backup/export")
+async def export_backup(req: BackupExportRequest) -> Dict[str, Any]:
+    """Export all AI-Term workspaces, system prompts, skills, MCP configs, hosts, UI state, and optional config.toml."""
+    config_dir = get_default_config_dir()
+    active_cfg = get_default_config_path()
+
+    if req.dest_path:
+        target = Path(req.dest_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        downloads_dir = Path.home() / "Downloads"
+        if not downloads_dir.is_dir():
+            downloads_dir = Path.home()
+        target = downloads_dir / f"aiterm-backup-{stamp}.zip"
+
+    file_count = 0
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        # 1. Global + Workspaces (prompts, skills, mcp.json)
+        for sub in ("global", "workspaces"):
+            sub_dir = config_dir / sub
+            if sub_dir.is_dir():
+                for item in sub_dir.rglob("*"):
+                    if item.is_file():
+                        rel = item.relative_to(config_dir).as_posix()
+                        zf.write(item, f"aiterm/{rel}")
+                        file_count += 1
+
+        # 2. Saved hosts.json
+        hosts_file = config_dir / "hosts.json"
+        if hosts_file.is_file():
+            zf.write(hosts_file, "aiterm/hosts.json")
+            file_count += 1
+
+        # 3. Active config.toml (optional)
+        if req.include_config_toml and active_cfg.is_file():
+            zf.write(active_cfg, "config.toml")
+            file_count += 1
+
+        # 4. Frontend UI state (Launch Groups, theme, run mode, default workspace)
+        if req.ui_state:
+            zf.writestr("ui_state.json", json.dumps(req.ui_state, ensure_ascii=False, indent=2))
+            file_count += 1
+
+        zf.writestr(
+            "manifest.json",
+            json.dumps(
+                {
+                    "app": "ai-term",
+                    "created_at": datetime.now().isoformat(),
+                    "file_count": file_count,
+                    "includes_config_toml": bool(req.include_config_toml and active_cfg.is_file()),
+                },
+                indent=2,
+            ),
+        )
+
+    return {"saved": True, "path": str(target), "file_count": file_count}
+
+
+@app.post("/api/backup/import")
+async def import_backup(req: BackupImportRequest) -> Dict[str, Any]:
+    """Restore AI-Term workspaces, system prompts, skills, MCP configs, hosts, UI state, and optional config.toml."""
+    src = Path(req.src_path)
+    if not src.is_file():
+        raise HTTPException(status_code=400, detail=f"Backup file not found: {src}")
+
+    config_dir = get_default_config_dir()
+    config_dir.mkdir(parents=True, exist_ok=True)
+    active_cfg = get_default_config_path()
+
+    restored_files = 0
+    ui_state: Optional[Dict[str, Any]] = None
+    restored_config_toml = False
+
+    try:
+        with zipfile.ZipFile(src, "r") as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                name = info.filename.replace("\\", "/")
+                if name.startswith("/") or ".." in Path(name).parts:
+                    continue
+
+                if name.startswith("aiterm/"):
+                    rel = name[len("aiterm/") :]
+                    dest = (config_dir / rel).resolve()
+                    if not str(dest).startswith(str(config_dir.resolve())):
+                        continue
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(zf.read(info))
+                    restored_files += 1
+                elif name == "config.toml" and req.restore_config_toml:
+                    if active_cfg.is_file():
+                        try:
+                            shutil.copy2(active_cfg, active_cfg.with_suffix(".toml.bak"))
+                        except Exception:
+                            pass
+                    active_cfg.parent.mkdir(parents=True, exist_ok=True)
+                    active_cfg.write_bytes(zf.read(info))
+                    restored_files += 1
+                    restored_config_toml = True
+                elif name == "ui_state.json":
+                    try:
+                        parsed = json.loads(zf.read(info).decode("utf-8"))
+                        if isinstance(parsed, dict):
+                            ui_state = parsed
+                    except Exception:
+                        pass
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(status_code=400, detail="Invalid backup archive (not a valid .zip file).") from exc
+
+    return {
+        "restored": True,
+        "file_count": restored_files,
+        "restored_config_toml": restored_config_toml,
+        "ui_state": ui_state,
+    }
 
 
 class ExportMarkdownRequest(BaseModel):

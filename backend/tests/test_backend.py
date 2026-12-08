@@ -225,3 +225,28 @@ def test_web_tools_parsing_and_default_skills(tmp_path: Path):
 
     clean = html_to_clean_text("<html><script>evil()</script><nav>Menu</nav><body><h1>Title</h1><p>Hello world</p></body></html>")
     assert "Title" in clean and "Hello world" in clean and "evil()" not in clean and "Menu" not in clean
+
+
+def test_backup_export_and_import_roundtrip(tmp_path: Path):
+    client = TestClient(app)
+    zip_path = tmp_path / "test-backup.zip"
+    exp = client.post(
+        "/api/backup/export",
+        json={
+            "dest_path": str(zip_path),
+            "include_config_toml": False,
+            "ui_state": {"launch_groups": [{"id": "g1", "name": "Lab", "hostIds": ["h1"]}]},
+        },
+    )
+    assert exp.status_code == 200
+    assert exp.json()["saved"] is True
+    assert zip_path.is_file()
+
+    imp = client.post(
+        "/api/backup/import",
+        json={"src_path": str(zip_path), "restore_config_toml": False},
+    )
+    assert imp.status_code == 200
+    body = imp.json()
+    assert body["restored"] is True
+    assert body["ui_state"]["launch_groups"][0]["name"] == "Lab"

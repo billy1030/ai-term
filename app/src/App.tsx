@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import {
+  Archive,
   ChevronDown,
   ChevronRight,
+  Download,
   FolderOpen,
   Import,
   Layers,
@@ -20,6 +23,7 @@ import {
   Sparkles,
   Terminal as TerminalIcon,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 
@@ -69,8 +73,24 @@ export default function App() {
   const [paletteQuery, setPaletteQuery] = useState("");
   const [paletteIndex, setPaletteIndex] = useState(0);
   const [hostSearch, setHostSearch] = useState("");
+  const [groupSearch, setGroupSearch] = useState("");
   const [expandedHostIds, setExpandedHostIds] = useState<Record<string, boolean>>({});
   const [sidebarTab, setSidebarTab] = useState<"hosts" | "groups">("hosts");
+  const [includeConfigToml, setIncludeConfigToml] = useState<boolean>(true);
+  const [backupStatus, setBackupStatus] = useState<string | null>(null);
+  const [backupBusy, setBackupBusy] = useState<boolean>(false);
+
+  const filteredGroups = React.useMemo(() => {
+    const q = groupSearch.trim().toLowerCase();
+    if (!q) return launchGroups;
+    return launchGroups.filter((g) => {
+      if (g.name.toLowerCase().includes(q)) return true;
+      return g.hostIds.some((id) => {
+        const h = hosts.find((x) => x.id === id);
+        return h ? h.name.toLowerCase().includes(q) || h.host.toLowerCase().includes(q) : false;
+      });
+    });
+  }, [launchGroups, hosts, groupSearch]);
 
   const toggleHostExpanded = (id: string) => {
     setExpandedHostIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -534,6 +554,111 @@ export default function App() {
     }
   };
 
+  const handleExportBackup = async () => {
+    setBackupBusy(true);
+    setBackupStatus(null);
+    try {
+      const now = new Date();
+      const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(
+        now.getDate()
+      ).padStart(2, "0")}-${String(now.getHours()).padStart(2, "0")}${String(
+        now.getMinutes()
+      ).padStart(2, "0")}${String(now.getSeconds()).padStart(2, "0")}`;
+      const defaultName = `aiterm-backup-${stamp}.zip`;
+      let destPath: string | null = null;
+      const isTauri =
+        typeof window !== "undefined" &&
+        ("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
+      if (isTauri) {
+        destPath = await invoke<string | null>("pick_save_path", { defaultName });
+        if (!destPath) return;
+      }
+      const uiState = {
+        launch_groups: launchGroups,
+        theme: themeId,
+        default_workspace: defaultWorkspace,
+        run_mode: localStorage.getItem("aiterm_run_mode") || "safe",
+      };
+      const res = await apiFetch<{ saved: boolean; path: string; file_count: number }>(
+        "/api/backup/export",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            dest_path: destPath,
+            include_config_toml: includeConfigToml,
+            ui_state: uiState,
+          }),
+        }
+      );
+      setBackupStatus(`✓ Exported ${res.file_count} item(s) to ${res.path}`);
+      notify(`Backup saved (${res.file_count} items)`);
+    } catch (err) {
+      setBackupStatus(`Export failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleImportBackup = async () => {
+    setBackupBusy(true);
+    setBackupStatus(null);
+    try {
+      const isTauri =
+        typeof window !== "undefined" &&
+        ("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
+      let srcPath: string | null = null;
+      if (isTauri) {
+        srcPath = await invoke<string | null>("pick_open_zip_path");
+      } else {
+        srcPath = window.prompt("Enter full path to aiterm-backup-*.zip:");
+      }
+      if (!srcPath) return;
+
+      const res = await apiFetch<{
+        restored: boolean;
+        file_count: number;
+        restored_config_toml: boolean;
+        ui_state?: {
+          launch_groups?: LaunchGroup[];
+          theme?: ThemeId;
+          default_workspace?: string;
+          run_mode?: string;
+        } | null;
+      }>("/api/backup/import", {
+        method: "POST",
+        body: JSON.stringify({
+          src_path: srcPath,
+          restore_config_toml: includeConfigToml,
+        }),
+      });
+
+      if (res.ui_state) {
+        if (Array.isArray(res.ui_state.launch_groups)) {
+          setLaunchGroups(res.ui_state.launch_groups);
+        }
+        if (res.ui_state.theme) {
+          setThemeId(getTheme(res.ui_state.theme).id);
+        }
+        if (res.ui_state.default_workspace) {
+          setDefaultWorkspace(res.ui_state.default_workspace);
+          localStorage.setItem("aiterm_workspace", res.ui_state.default_workspace);
+        }
+        if (res.ui_state.run_mode) {
+          localStorage.setItem("aiterm_run_mode", res.ui_state.run_mode);
+        }
+      }
+      await refreshAll();
+      setBackupStatus(
+        `✓ Restored ${res.file_count} item(s)${res.restored_config_toml ? " (including config.toml)" : ""}`
+      );
+      notify(`Backup restored (${res.file_count} items)`);
+    } catch (err) {
+      setBackupStatus(`Import failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
   return (
     <div className="app-shell">
       {/* Top Bar */}
@@ -979,62 +1104,109 @@ export default function App() {
                 </div>
               </>
             ) : (
-              <div className="hosts-list">
-                <button
-                  className="btn-secondary"
-                  style={{ justifyContent: "center", fontSize: 11.5, padding: "5px 8px", flexShrink: 0 }}
-                  onClick={() => {
-                    setNewGroupName("");
-                    setNewGroupHostIds([]);
-                    setShowGroupModal(true);
-                  }}
-                  disabled={hosts.length < 2}
-                  title="Create a Multi-Host Launch Group (connect & auto-link hosts)"
-                >
-                  <Plus size={12} /> New Launch Group
-                </button>
-                {launchGroups.length === 0 ? (
-                  <div style={{ fontSize: 11.5, color: "var(--text-2)", padding: "8px 4px" }}>
-                    Group 2+ hosts to connect &amp; auto-link them into one AI session in a single click.
+              <>
+                <div style={{ padding: "6px 8px 4px", borderBottom: "1px solid var(--border)", flexShrink: 0 }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 6,
+                      background: "var(--bg-0)",
+                      border: "1px solid var(--border)",
+                      borderRadius: 6,
+                      padding: "3px 7px",
+                    }}
+                  >
+                    <Search size={12} color="var(--text-2)" />
+                    <input
+                      value={groupSearch}
+                      onChange={(e) => setGroupSearch(e.target.value)}
+                      placeholder="Search groups..."
+                      style={{
+                        flex: 1,
+                        border: "none",
+                        background: "transparent",
+                        padding: "2px 0",
+                        fontSize: 11.5,
+                        color: "var(--text-0)",
+                        outline: "none",
+                        minWidth: 0,
+                      }}
+                    />
+                    {groupSearch && (
+                      <button
+                        className="icon-btn"
+                        style={{ padding: 1 }}
+                        onClick={() => setGroupSearch("")}
+                        title="Clear search"
+                      >
+                        <X size={11} />
+                      </button>
+                    )}
                   </div>
-                ) : (
-                  launchGroups.map((g) => {
-                    const memberNames = g.hostIds
-                      .map((id) => hosts.find((h) => h.id === id)?.name)
-                      .filter(Boolean);
-                    return (
-                      <div key={g.id} className="host-card" style={{ padding: "7px 9px" }}>
-                        <div className="host-card-top">
-                          <span className="host-name" style={{ fontSize: 12.5 }}>
-                            <Link2 size={12} color="var(--accent)" style={{ marginRight: 5, verticalAlign: -1 }} />
-                            {g.name}
-                          </span>
+                </div>
+
+                <div className="hosts-list">
+                  <button
+                    className="btn-secondary"
+                    style={{ justifyContent: "center", fontSize: 11.5, padding: "5px 8px", flexShrink: 0 }}
+                    onClick={() => {
+                      setNewGroupName("");
+                      setNewGroupHostIds([]);
+                      setShowGroupModal(true);
+                    }}
+                    disabled={hosts.length < 2}
+                    title="Create a Multi-Host Launch Group (connect & auto-link hosts)"
+                  >
+                    <Plus size={12} /> New Launch Group
+                  </button>
+                  {launchGroups.length === 0 ? (
+                    <div style={{ fontSize: 11.5, color: "var(--text-2)", padding: "8px 4px" }}>
+                      Group 2+ hosts to connect &amp; auto-link them into one AI session in a single click.
+                    </div>
+                  ) : filteredGroups.length === 0 ? (
+                    <div style={{ fontSize: 12, color: "var(--text-2)", padding: 8 }}>
+                      No groups match &ldquo;{groupSearch}&rdquo;.
+                    </div>
+                  ) : (
+                    filteredGroups.map((g) => {
+                      const memberNames = g.hostIds
+                        .map((id) => hosts.find((h) => h.id === id)?.name)
+                        .filter(Boolean);
+                      return (
+                        <div key={g.id} className="host-card" style={{ padding: "7px 9px" }}>
+                          <div className="host-card-top">
+                            <span className="host-name" style={{ fontSize: 12.5 }}>
+                              <Link2 size={12} color="var(--accent)" style={{ marginRight: 5, verticalAlign: -1 }} />
+                              {g.name}
+                            </span>
+                            <button
+                              className="icon-btn"
+                              style={{ padding: 2, color: "#f87171" }}
+                              onClick={() =>
+                                setLaunchGroups((prev) => prev.filter((x) => x.id !== g.id))
+                              }
+                              title="Delete launch group"
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                          <div className="host-meta">{memberNames.join(" + ") || "(no hosts)"}</div>
                           <button
-                            className="icon-btn"
-                            style={{ padding: 2, color: "#f87171" }}
-                            onClick={() =>
-                              setLaunchGroups((prev) => prev.filter((x) => x.id !== g.id))
-                            }
-                            title="Delete launch group"
+                            className="btn-primary"
+                            style={{ padding: "4px 8px", fontSize: 11, justifyContent: "center", marginTop: 2 }}
+                            disabled={launchingGroupId === g.id}
+                            onClick={() => handleLaunchGroup(g)}
                           >
-                            <Trash2 size={11} />
+                            <Play size={11} />{" "}
+                            {launchingGroupId === g.id ? "Launching..." : "Launch & Link"}
                           </button>
                         </div>
-                        <div className="host-meta">{memberNames.join(" + ") || "(no hosts)"}</div>
-                        <button
-                          className="btn-primary"
-                          style={{ padding: "4px 8px", fontSize: 11, justifyContent: "center", marginTop: 2 }}
-                          disabled={launchingGroupId === g.id}
-                          onClick={() => handleLaunchGroup(g)}
-                        >
-                          <Play size={11} />{" "}
-                          {launchingGroupId === g.id ? "Launching..." : "Launch & Link"}
-                        </button>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
+                      );
+                    })
+                  )}
+                </div>
+              </>
             )}
           </aside>
             <div
@@ -1271,6 +1443,60 @@ export default function App() {
                 {providerTestResult}
               </div>
             )}
+
+            <div
+              style={{
+                borderTop: "1px solid var(--border)",
+                paddingTop: 12,
+                marginTop: 4,
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+              }}
+            >
+              <strong style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <Archive size={14} color="var(--accent)" />
+                Backup &amp; Restore (Config, Hosts, Workspaces &amp; Skills)
+              </strong>
+              <label className="toggle-label" style={{ fontSize: 12 }}>
+                <input
+                  type="checkbox"
+                  checked={includeConfigToml}
+                  onChange={(e) => setIncludeConfigToml(e.target.checked)}
+                />
+                Include <code>config.toml</code> (API keys &amp; provider endpoints)
+              </label>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  className="btn-secondary"
+                  style={{ flex: 1, justifyContent: "center" }}
+                  disabled={backupBusy}
+                  onClick={handleExportBackup}
+                >
+                  <Download size={13} /> Export Backup (.zip)
+                </button>
+                <button
+                  className="btn-secondary"
+                  style={{ flex: 1, justifyContent: "center" }}
+                  disabled={backupBusy}
+                  onClick={handleImportBackup}
+                >
+                  <Upload size={13} /> Import Backup (.zip)
+                </button>
+              </div>
+              {backupStatus && (
+                <div
+                  className="proposal-output"
+                  style={{
+                    fontSize: 11.5,
+                    color: backupStatus.startsWith("✓") ? "var(--green)" : "var(--red)",
+                    wordBreak: "break-all",
+                  }}
+                >
+                  {backupStatus}
+                </div>
+              )}
+            </div>
 
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
               <button className="btn-secondary" onClick={handleTestProvider}>

@@ -278,11 +278,31 @@ async fn pick_save_path(default_name: String) -> Result<Option<String>, String> 
         let mut dialog = rfd::FileDialog::new()
             .set_file_name(&default_name)
             .add_filter("All Files", &["*"]);
+        if default_name.to_lowercase().ends_with(".zip") {
+            dialog = dialog.add_filter("AI-Term Backup", &["zip"]);
+        }
         if let Some(dir) = default_downloads_dir() {
             dialog = dialog.set_directory(dir);
         }
         Ok(dialog
             .save_file()
+            .map(|p| p.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|e| format!("Dialog task failed: {}", e))?
+}
+
+#[tauri::command]
+async fn pick_open_zip_path() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter("AI-Term Backup", &["zip"])
+            .add_filter("All Files", &["*"]);
+        if let Some(dir) = default_downloads_dir() {
+            dialog = dialog.set_directory(dir);
+        }
+        Ok(dialog
+            .pick_file()
             .map(|p| p.to_string_lossy().to_string()))
     })
     .await
@@ -311,7 +331,11 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![save_markdown_file, pick_save_path])
+        .invoke_handler(tauri::generate_handler![
+            save_markdown_file,
+            pick_save_path,
+            pick_open_zip_path
+        ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
                 let state = window.state::<BackendProcess>();
