@@ -23,7 +23,7 @@ Desktop SSH terminal app with a built-in AI assistant that connects to multiple 
   - **Command Palette (`Ctrl+K`):** Instant keyboard launcher to launch host groups, connect SSH hosts, switch tabs, or toggle panels.
   - Full GitHub Flavored Markdown (GFM) rendering for headings, lists, inline code, code blocks, and tables.
   - **Execution Plan** checklist for multi-step tasks.
-  - Distinct bordered message cards with editable **Command Proposal Cards**, per-card **Target Host selector** in multi-host mode, **Copy** button, **Run / Run All / Insert / Cancel** controls (**Run All** automatically executes all remaining steps for the current request without asking again until your next request), **Go Ahead** quick action, optional **Auto-Run [SAFE]**, instant **Stop** (`Esc`), and 1-click **Export to Markdown (`.md`)** with a native **Save As** dialog.
+  - Distinct bordered message cards with editable **Command Proposal Cards**, per-card **Target Host selector** in multi-host mode, **Copy** button, **Run / Run All / Insert / Cancel** controls (**Run All** automatically executes all remaining steps for the current request), **Go Ahead** quick action, 4-level **Run Mode** selector (**Ask Always**, **Auto [SAFE]**, **Auto [SAFE+MUT]**, **Full Auto (All)**), instant **Stop** (`Esc`), and 1-click **Export to Markdown (`.md`)** with a native **Save As** dialog.
 - **Deterministic Safety Gate & PrivacyGuard:**
   - Classifies commands into **`SAFE`**, **`MUTATING`**, and **`HIGH_RISK`** before execution.
   - Automatically redacts API keys, private keys, JWTs, database URIs, and passwords before sending terminal output to any AI provider.

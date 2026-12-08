@@ -266,6 +266,7 @@ class AgentSession:
         ssh_session: SSHSession,
         send_event: EventSender,
         auto_approve_safe: Optional[bool] = None,
+        auto_approve_mode: Optional[str] = None,
         provider_override: Optional[str] = None,
         model_override: Optional[str] = None,
         include_screen: bool = True,
@@ -280,7 +281,10 @@ class AgentSession:
             if auto_approve_safe is None
             else auto_approve_safe
         )
-        approve_all_for_request = False
+        run_mode = (auto_approve_mode or ("safe" if auto_safe else "ask")).strip().lower()
+        if run_mode not in ("ask", "safe", "mutating", "full"):
+            run_mode = "safe" if auto_safe else "ask"
+        approve_all_for_request = run_mode == "full"
 
         all_sessions: List[SSHSession] = [ssh_session] + [
             s for s in (linked_sessions or []) if s.session_id != ssh_session.session_id
@@ -408,8 +412,8 @@ class AgentSession:
                     if self._cancel_requested:
                         stop_turn = True
                         break
-                    # When not in Run All mode, keep 1 verified proposal per turn unless auto_safe
-                    if idx > 0 and not approve_all_for_request and not auto_safe:
+                    # When not in auto-batch mode, keep 1 verified proposal per turn
+                    if idx > 0 and not approve_all_for_request and run_mode == "ask":
                         break
 
                     target_session = self._resolve_target_session(
@@ -420,7 +424,8 @@ class AgentSession:
 
                     should_auto_run = (
                         approve_all_for_request
-                        or (auto_safe and risk_level == RiskLevel.SAFE)
+                        or (run_mode == "safe" and risk_level == RiskLevel.SAFE)
+                        or (run_mode == "mutating" and risk_level != RiskLevel.HIGH_RISK)
                     )
 
                     await send_event(

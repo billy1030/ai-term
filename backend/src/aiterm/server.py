@@ -639,6 +639,7 @@ async def ws_ai(websocket: WebSocket, session_id: str) -> None:
                         ssh_session=session,
                         send_event=send_event,
                         auto_approve_safe=msg.get("auto_approve_safe"),
+                        auto_approve_mode=msg.get("auto_approve_mode"),
                         provider_override=msg.get("provider"),
                         model_override=msg.get("model"),
                         include_screen=msg.get("include_screen", True),

@@ -106,9 +106,22 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
   const [input, setInput] = useState("");
   const [running, setRunning] = useState(false);
   const [includeScreen, setIncludeScreen] = useState(true);
-  const [autoApproveSafe, setAutoApproveSafe] = useState(
-    settings?.auto_approve_safe ?? false
-  );
+  const [runMode, setRunMode] = useState<"ask" | "safe" | "mutating" | "full">(() => {
+    const saved = localStorage.getItem("aiterm_run_mode");
+    if (saved === "ask" || saved === "safe" || saved === "mutating" || saved === "full") {
+      return saved;
+    }
+    return settings?.auto_approve_safe ? "safe" : "ask";
+  });
+
+  const handleChangeRunMode = (mode: "ask" | "safe" | "mutating" | "full") => {
+    setRunMode(mode);
+    try {
+      localStorage.setItem("aiterm_run_mode", mode);
+    } catch {
+      // ignore
+    }
+  };
   const [editedCommands, setEditedCommands] = useState<Record<string, string>>({});
   const [proposalTargets, setProposalTargets] = useState<Record<string, string>>({});
   const [linkedSessionIds, setLinkedSessionIds] = useState<string[]>([]);
@@ -475,7 +488,8 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
         type: "chat",
         message: content,
         include_screen: includeScreen,
-        auto_approve_safe: autoApproveSafe,
+        auto_approve_safe: runMode !== "ask",
+        auto_approve_mode: runMode,
         provider: selectedProvider || null,
         model: selectedModel || null,
         workspace,
@@ -743,14 +757,43 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
           />
           See Screen
         </label>
-        <label className="toggle-label" title="Auto-execute [SAFE] read-only commands without prompting">
-          <input
-            type="checkbox"
-            checked={autoApproveSafe}
-            onChange={(e) => setAutoApproveSafe(e.target.checked)}
-          />
-          Auto-Run [SAFE]
-        </label>
+        <select
+          value={runMode}
+          onChange={(e) =>
+            handleChangeRunMode(e.target.value as "ask" | "safe" | "mutating" | "full")
+          }
+          title="Command execution approval mode"
+          style={{
+            padding: "2px 6px",
+            fontSize: 11.5,
+            fontWeight: runMode === "full" || runMode === "mutating" ? 600 : 500,
+            background:
+              runMode === "full"
+                ? "rgba(239, 68, 68, 0.16)"
+                : runMode === "mutating"
+                ? "rgba(245, 158, 11, 0.16)"
+                : "var(--bg-1)",
+            color:
+              runMode === "full"
+                ? "#fca5a5"
+                : runMode === "mutating"
+                ? "var(--amber)"
+                : "var(--text-1)",
+            border:
+              runMode === "full"
+                ? "1px solid rgba(239, 68, 68, 0.6)"
+                : runMode === "mutating"
+                ? "1px solid rgba(245, 158, 11, 0.55)"
+                : "1px solid var(--border)",
+            borderRadius: 5,
+            cursor: "pointer",
+          }}
+        >
+          <option value="ask">Ask Always</option>
+          <option value="safe">Auto [SAFE]</option>
+          <option value="mutating">Auto [SAFE+MUT]</option>
+          <option value="full">Full Auto (All)</option>
+        </select>
         {telemetry && (
           <span style={{ marginLeft: "auto", color: "var(--text-2)", fontSize: 11 }}>
             {telemetry}
