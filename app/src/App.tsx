@@ -3,11 +3,14 @@ import {
   FolderOpen,
   Import,
   Layers,
+  Link2,
   Palette,
   PanelLeft,
   Pencil,
+  Play,
   Plug,
   Plus,
+  Search,
   Server,
   Settings,
   Sparkles,
@@ -15,6 +18,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+
+interface LaunchGroup {
+  id: string;
+  name: string;
+  hostIds: string[];
+}
 import { HostProfile, SessionInfo, SettingsInfo, WorkspaceInfo, apiFetch } from "./api";
 import { THEMES, ThemeId, getTheme } from "./themes";
 import { TerminalPane } from "./components/TerminalPane";
@@ -36,6 +45,46 @@ export default function App() {
   const [sessionWorkspaces, setSessionWorkspaces] = useState<Record<string, string>>({});
   const [showWorkspaceModal, setShowWorkspaceModal] = useState(false);
   const [hostPendingDelete, setHostPendingDelete] = useState<HostProfile | null>(null);
+  const [attachedSnippets, setAttachedSnippets] = useState<
+    Record<string, { id: number; text: string } | null>
+  >({});
+  const [autoLinkMap, setAutoLinkMap] = useState<Record<string, string[]>>({});
+  const [launchGroups, setLaunchGroups] = useState<LaunchGroup[]>(() => {
+    try {
+      const raw = localStorage.getItem("aiterm_launch_groups");
+      return raw ? (JSON.parse(raw) as LaunchGroup[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [showGroupModal, setShowGroupModal] = useState(false);
+  const [newGroupName, setNewGroupName] = useState("");
+  const [newGroupHostIds, setNewGroupHostIds] = useState<string[]>([]);
+  const [launchingGroupId, setLaunchingGroupId] = useState<string | null>(null);
+  const [showCommandPalette, setShowCommandPalette] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState("");
+  const [paletteIndex, setPaletteIndex] = useState(0);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("aiterm_launch_groups", JSON.stringify(launchGroups));
+    } catch {
+      // ignore
+    }
+  }, [launchGroups]);
+
+  useEffect(() => {
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteQuery("");
+        setPaletteIndex(0);
+        setShowCommandPalette((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onGlobalKeyDown);
+    return () => window.removeEventListener("keydown", onGlobalKeyDown);
+  }, []);
 
   const [showSidebar, setShowSidebar] = useState(true);
   const [showSftp, setShowSftp] = useState(false);
@@ -228,6 +277,178 @@ export default function App() {
     }
   };
 
+  const handleLaunchGroup = async (group: LaunchGroup) => {
+    const targets = group.hostIds
+      .map((id) => hosts.find((h) => h.id === id))
+      .filter((h): h is HostProfile => Boolean(h));
+    if (targets.length === 0) {
+      notify(`Launch group "${group.name}" has no valid saved hosts.`);
+      return;
+    }
+    setLaunchingGroupId(group.id);
+    try {
+      const opened: { session: SessionInfo; workspace: string }[] = [];
+      const failed: string[] = [];
+      await Promise.all(
+        targets.map(async (h) => {
+          try {
+            const res = await apiFetch<{ session: SessionInfo }>("/api/sessions/connect", {
+              method: "POST",
+              body: JSON.stringify({
+                name: h.name,
+                host: h.host,
+                port: h.port,
+                username: h.username,
+                auth_type: h.auth_type,
+                password: h.password,
+                private_key_path: h.private_key_path,
+              }),
+            });
+            opened.push({ session: res.session, workspace: h.workspace || defaultWorkspace });
+          } catch {
+            failed.push(h.name);
+          }
+        })
+      );
+      await refreshAll();
+      if (opened.length > 0) {
+        setSessionWorkspaces((prev) => {
+          const next = { ...prev };
+          for (const item of opened) {
+            next[item.session.session_id] = item.workspace;
+          }
+          return next;
+        });
+        const primaryId = opened[0].session.session_id;
+        const linkedIds = opened.slice(1).map((x) => x.session.session_id);
+        if (linkedIds.length > 0) {
+          setAutoLinkMap((prev) => ({ ...prev, [primaryId]: linkedIds }));
+        }
+        setActiveSessionId(primaryId);
+        setShowAi(true);
+        notify(
+          failed.length
+            ? `Launched ${opened.length} host(s) & linked (${failed.length} failed: ${failed.join(", ")})`
+            : `Launched & linked ${opened.length} hosts in "${group.name}"`
+        );
+      } else {
+        notify(`Failed to connect any host in "${group.name}"`);
+      }
+    } finally {
+      setLaunchingGroupId(null);
+    }
+  };
+
+  const handleSaveLaunchGroup = () => {
+    const name = newGroupName.trim();
+    if (!name || newGroupHostIds.length === 0) return;
+    setLaunchGroups((prev) => [
+      ...prev,
+      { id: `grp-${Date.now()}`, name, hostIds: newGroupHostIds },
+    ]);
+    setNewGroupName("");
+    setNewGroupHostIds([]);
+    setShowGroupModal(false);
+    notify(`Saved launch group "${name}"`);
+  };
+
+  const paletteActions = React.useMemo(() => {
+    const items: { id: string; category: string; label: string; hint?: string; run: () => void }[] =
+      [];
+    for (const g of launchGroups) {
+      const names = g.hostIds
+        .map((id) => hosts.find((h) => h.id === id)?.name)
+        .filter(Boolean)
+        .join(" + ");
+      items.push({
+        id: `grp-${g.id}`,
+        category: "Launch Group",
+        label: `Launch & Link: ${g.name}`,
+        hint: names,
+        run: () => handleLaunchGroup(g),
+      });
+    }
+    for (const s of sessions) {
+      items.push({
+        id: `tab-${s.session_id}`,
+        category: "Open Tab",
+        label: `Switch to ${s.name}`,
+        hint: `${s.username}@${s.host}`,
+        run: () => setActiveSessionId(s.session_id),
+      });
+    }
+    for (const h of hosts) {
+      items.push({
+        id: `host-${h.id}`,
+        category: "Connect SSH",
+        label: `Connect ${h.name}`,
+        hint: `${h.username}@${h.host}:${h.port}`,
+        run: () => handleQuickConnectHost(h),
+      });
+    }
+    items.push(
+      {
+        id: "act-new-ssh",
+        category: "Action",
+        label: "New SSH Connection",
+        run: () => setHostModalInitial({}),
+      },
+      {
+        id: "act-new-group",
+        category: "Action",
+        label: "Create Multi-Host Launch Group",
+        run: () => {
+          setNewGroupName("");
+          setNewGroupHostIds([]);
+          setShowGroupModal(true);
+        },
+      },
+      {
+        id: "act-workspaces",
+        category: "Action",
+        label: "Open Workspaces, Prompts, Skills & MCP",
+        run: () => setShowWorkspaceModal(true),
+      },
+      {
+        id: "act-sftp",
+        category: "Action",
+        label: showSftp ? "Hide SFTP Browser" : "Show SFTP Browser",
+        run: () => {
+          if (activeSessionId) setShowSftp((v) => !v);
+        },
+      },
+      {
+        id: "act-ai",
+        category: "Action",
+        label: showAi ? "Hide AI Assistant" : "Show AI Assistant",
+        run: () => setShowAi((v) => !v),
+      },
+      {
+        id: "act-sidebar",
+        category: "Action",
+        label: showSidebar ? "Hide Hosts Sidebar" : "Show Hosts Sidebar",
+        run: () => setShowSidebar((v) => !v),
+      },
+      {
+        id: "act-settings",
+        category: "Action",
+        label: "Open AI Provider Settings",
+        run: () => {
+          setProviderTestResult(null);
+          setShowSettingsModal(true);
+        },
+      }
+    );
+    const q = paletteQuery.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      (i) =>
+        i.label.toLowerCase().includes(q) ||
+        i.category.toLowerCase().includes(q) ||
+        (i.hint || "").toLowerCase().includes(q)
+    );
+  }, [launchGroups, sessions, hosts, showSftp, showAi, showSidebar, activeSessionId, paletteQuery]);
+
   const handleCloseTab = async (sessionId: string) => {
     try {
       await apiFetch(`/api/sessions/${sessionId}`, { method: "DELETE" });
@@ -348,6 +569,25 @@ export default function App() {
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           <button
             className="icon-btn"
+            onClick={() => {
+              setPaletteQuery("");
+              setPaletteIndex(0);
+              setShowCommandPalette(true);
+            }}
+            title="Command Palette (Ctrl+K)"
+            data-tooltip="Command Palette (Ctrl+K)"
+            style={{
+              background: "var(--bg-2)",
+              border: "1px solid var(--border)",
+              padding: "3px 8px",
+              fontSize: 11,
+              color: "var(--text-2)",
+            }}
+          >
+            <Search size={12} /> Ctrl+K
+          </button>
+          <button
+            className="icon-btn"
             onClick={() => setShowWorkspaceModal(true)}
             title="Workspaces, System Prompts, Skills & MCP"
           >
@@ -455,6 +695,109 @@ export default function App() {
             </div>
 
             <div className="hosts-list">
+              {/* Multi-Host Launch Groups */}
+              <div
+                style={{
+                  marginBottom: 8,
+                  paddingBottom: 8,
+                  borderBottom: "1px solid var(--border)",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    fontSize: 10.5,
+                    fontWeight: 600,
+                    color: "var(--text-2)",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.04em",
+                    marginBottom: 6,
+                    padding: "0 2px",
+                  }}
+                >
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                    <Link2 size={11} color="var(--accent)" /> Launch Groups
+                  </span>
+                  <button
+                    className="icon-btn"
+                    style={{ padding: "1px 5px", fontSize: 10.5 }}
+                    onClick={() => {
+                      setNewGroupName("");
+                      setNewGroupHostIds([]);
+                      setShowGroupModal(true);
+                    }}
+                    disabled={hosts.length < 2}
+                    title="Create a Multi-Host Launch Group (connect & auto-link hosts)"
+                  >
+                    <Plus size={11} /> New
+                  </button>
+                </div>
+                {launchGroups.length === 0 ? (
+                  <div style={{ fontSize: 11, color: "var(--text-2)", padding: "2px 4px" }}>
+                    Group 2+ hosts to connect & auto-link in one click.
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                    {launchGroups.map((g) => {
+                      const memberNames = g.hostIds
+                        .map((id) => hosts.find((h) => h.id === id)?.name)
+                        .filter(Boolean);
+                      return (
+                        <div
+                          key={g.id}
+                          style={{
+                            background: "var(--bg-2)",
+                            border: "1px solid var(--border)",
+                            borderRadius: 7,
+                            padding: "6px 8px",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 4,
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 4,
+                            }}
+                          >
+                            <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text-0)" }}>
+                              {g.name}
+                            </span>
+                            <button
+                              className="icon-btn"
+                              style={{ padding: 2, color: "#f87171" }}
+                              onClick={() =>
+                                setLaunchGroups((prev) => prev.filter((x) => x.id !== g.id))
+                              }
+                              title="Delete launch group"
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                          <div style={{ fontSize: 10.5, color: "var(--text-2)" }}>
+                            {memberNames.join(" + ") || "(no hosts)"}
+                          </div>
+                          <button
+                            className="btn-primary"
+                            style={{ padding: "3px 8px", fontSize: 11, justifyContent: "center" }}
+                            disabled={launchingGroupId === g.id}
+                            onClick={() => handleLaunchGroup(g)}
+                          >
+                            <Play size={11} />{" "}
+                            {launchingGroupId === g.id ? "Launching..." : "Launch & Link"}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               {hosts.length === 0 ? (
                 <div style={{ color: "var(--text-2)", fontSize: 12, padding: 8 }}>
                   No saved hosts yet. Click <strong>+</strong> to add one or import{" "}
@@ -570,6 +913,13 @@ export default function App() {
                       )
                     );
                   }}
+                  onAskAi={(snippet) => {
+                    setAttachedSnippets((prev) => ({
+                      ...prev,
+                      [s.session_id]: { id: Date.now(), text: snippet },
+                    }));
+                    setShowAi(true);
+                  }}
                 />
               ))
             )}
@@ -624,6 +974,11 @@ export default function App() {
                         if (isActive) setActiveWorkspace(ws);
                       }}
                       onOpenWorkspaceManager={() => setShowWorkspaceModal(true)}
+                      attachedSnippet={attachedSnippets[s.session_id] || null}
+                      onClearAttachedSnippet={() =>
+                        setAttachedSnippets((prev) => ({ ...prev, [s.session_id]: null }))
+                      }
+                      autoLinkSessionIds={autoLinkMap[s.session_id]}
                     />
                   </div>
                 );
@@ -758,6 +1113,196 @@ export default function App() {
               <button className="btn-primary" onClick={() => setShowSettingsModal(false)}>
                 Done
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* New Launch Group Modal */}
+      {showGroupModal && (
+        <div className="modal-backdrop" onClick={() => setShowGroupModal(false)}>
+          <div className="modal-card" style={{ width: 420 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <h3 style={{ margin: 0, fontSize: 15 }}>New Multi-Host Launch Group</h3>
+              <button className="icon-btn" onClick={() => setShowGroupModal(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="form-field">
+              <label>Group Name</label>
+              <input
+                value={newGroupName}
+                onChange={(e) => setNewGroupName(e.target.value)}
+                placeholder="e.g. FW Migration, Core Network"
+                autoFocus
+              />
+            </div>
+            <div className="form-field">
+              <label>Select Hosts to Connect & Auto-Link</label>
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 6,
+                  maxHeight: 220,
+                  overflowY: "auto",
+                  padding: 8,
+                  background: "var(--bg-0)",
+                  border: "1px solid var(--border)",
+                  borderRadius: 6,
+                }}
+              >
+                {hosts.map((h) => {
+                  const checked = newGroupHostIds.includes(h.id);
+                  return (
+                    <label
+                      key={h.id}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        fontSize: 12.5,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setNewGroupHostIds((prev) =>
+                            prev.includes(h.id)
+                              ? prev.filter((id) => id !== h.id)
+                              : [...prev, h.id]
+                          )
+                        }
+                      />
+                      <strong>{h.name}</strong>
+                      <span style={{ color: "var(--text-2)", fontSize: 11.5 }}>
+                        ({h.username}@{h.host})
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button className="btn-secondary" onClick={() => setShowGroupModal(false)}>
+                Cancel
+              </button>
+              <button
+                className="btn-primary"
+                disabled={!newGroupName.trim() || newGroupHostIds.length === 0}
+                onClick={handleSaveLaunchGroup}
+              >
+                Save Group
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Ctrl+K Command Palette */}
+      {showCommandPalette && (
+        <div className="modal-backdrop" onClick={() => setShowCommandPalette(false)}>
+          <div
+            className="modal-card"
+            style={{ width: 520, padding: 12, gap: 8 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <Search size={15} color="var(--accent)" />
+              <input
+                value={paletteQuery}
+                onChange={(e) => {
+                  setPaletteQuery(e.target.value);
+                  setPaletteIndex(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setShowCommandPalette(false);
+                  } else if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setPaletteIndex((p) =>
+                      paletteActions.length ? (p + 1) % paletteActions.length : 0
+                    );
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setPaletteIndex((p) =>
+                      paletteActions.length
+                        ? (p - 1 + paletteActions.length) % paletteActions.length
+                        : 0
+                    );
+                  } else if (e.key === "Enter" && paletteActions.length > 0) {
+                    e.preventDefault();
+                    const act = paletteActions[Math.min(paletteIndex, paletteActions.length - 1)];
+                    setShowCommandPalette(false);
+                    act?.run();
+                  }
+                }}
+                placeholder="Type to launch group, connect host, switch tab, or run action..."
+                autoFocus
+                style={{ flex: 1, fontSize: 13 }}
+              />
+            </div>
+            <div
+              style={{
+                maxHeight: 320,
+                overflowY: "auto",
+                display: "flex",
+                flexDirection: "column",
+                gap: 3,
+              }}
+            >
+              {paletteActions.length === 0 ? (
+                <div style={{ padding: 10, fontSize: 12, color: "var(--text-2)" }}>
+                  No matching commands.
+                </div>
+              ) : (
+                paletteActions.map((item, idx) => (
+                  <div
+                    key={item.id}
+                    onMouseEnter={() => setPaletteIndex(idx)}
+                    onClick={() => {
+                      setShowCommandPalette(false);
+                      item.run();
+                    }}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      padding: "7px 10px",
+                      borderRadius: 6,
+                      cursor: "pointer",
+                      background:
+                        idx === paletteIndex ? "rgba(56, 189, 248, 0.16)" : "transparent",
+                      border:
+                        idx === paletteIndex
+                          ? "1px solid rgba(56, 189, 248, 0.4)"
+                          : "1px solid transparent",
+                    }}
+                  >
+                    <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+                      <span style={{ fontSize: 12.5, fontWeight: 500, color: "var(--text-0)" }}>
+                        {item.label}
+                      </span>
+                      {item.hint && (
+                        <span style={{ fontSize: 11, color: "var(--text-2)" }}>{item.hint}</span>
+                      )}
+                    </div>
+                    <span
+                      style={{
+                        fontSize: 10,
+                        padding: "2px 6px",
+                        borderRadius: 999,
+                        background: "var(--bg-3)",
+                        color: "var(--text-2)",
+                      }}
+                    >
+                      {item.category}
+                    </span>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>

@@ -48,6 +48,9 @@ interface AiCopilotPanelProps {
   workspaces: string[];
   onChangeWorkspace: (ws: string) => void;
   onOpenWorkspaceManager: () => void;
+  attachedSnippet?: { id: number; text: string } | null;
+  onClearAttachedSnippet?: () => void;
+  autoLinkSessionIds?: string[];
 }
 
 const QUICK_PROMPTS = [
@@ -94,6 +97,9 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
   workspaces,
   onChangeWorkspace,
   onOpenWorkspaceManager,
+  attachedSnippet,
+  onClearAttachedSnippet,
+  autoLinkSessionIds,
 }) => {
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [plan, setPlan] = useState<PlanItem[]>([]);
@@ -117,6 +123,23 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
     const validIds = new Set(sessions.map((s) => s.session_id));
     setLinkedSessionIds((prev) => prev.filter((id) => id !== sessionId && validIds.has(id)));
   }, [sessions, sessionId]);
+
+  useEffect(() => {
+    if (!autoLinkSessionIds || autoLinkSessionIds.length === 0) return;
+    setLinkedSessionIds((prev) => {
+      const next = new Set(prev);
+      for (const id of autoLinkSessionIds) {
+        if (id !== sessionId) next.add(id);
+      }
+      return Array.from(next);
+    });
+  }, [autoLinkSessionIds, sessionId]);
+
+  useEffect(() => {
+    if (attachedSnippet?.text) {
+      setTimeout(() => chatInputRef.current?.focus(), 40);
+    }
+  }, [attachedSnippet?.id]);
 
   const toggleLinkedSession = (id: string) => {
     setLinkedSessionIds((prev) =>
@@ -426,11 +449,15 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
   const sendMessage = (text?: string) => {
     const raw = (text ?? input).trim();
     const badge = text === undefined ? selectedSkillBadge : null;
-    const content = badge
+    const snippet = text === undefined ? attachedSnippet?.text?.trim() : "";
+    const baseText = badge
       ? raw
         ? `/${badge.name} ${raw}`
         : `/${badge.name}`
       : raw;
+    const content = snippet
+      ? `Regarding this terminal snippet:\n\`\`\`text\n${snippet.slice(0, 6000)}\n\`\`\`\n${baseText || "Explain or diagnose this output."}`
+      : baseText;
     if (!content || running || wsRef.current?.readyState !== WebSocket.OPEN) return;
     setTurns((prev) => [
       ...prev,
@@ -440,6 +467,7 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
       setInput("");
       setSelectedSkillBadge(null);
       setShowSlashMenu(false);
+      if (snippet) onClearAttachedSnippet?.();
     }
     setRunning(true);
     wsRef.current.send(
@@ -1152,53 +1180,90 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
           </div>
         )}
 
-        {selectedSkillBadge && (
+        {(selectedSkillBadge || attachedSnippet?.text) && (
           <div
             style={{
               display: "flex",
               alignItems: "center",
+              flexWrap: "wrap",
               gap: 6,
               padding: "5px 10px 0",
               background: "var(--bg-1)",
               borderTop: "1px solid var(--border)",
             }}
           >
-            <span
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 5,
-                padding: "2px 8px",
-                borderRadius: 999,
-                fontSize: 11.5,
-                fontWeight: 600,
-                fontFamily: "var(--font-mono)",
-                background: "rgba(56, 189, 248, 0.16)",
-                border: "1px solid var(--accent)",
-                color: "var(--accent)",
-              }}
-            >
-              /{selectedSkillBadge.name}
-              <button
-                onClick={() => setSelectedSkillBadge(null)}
+            {selectedSkillBadge && (
+              <span
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
-                  color: "var(--text-1)",
-                  padding: 0,
+                  gap: 5,
+                  padding: "2px 8px",
+                  borderRadius: 999,
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  fontFamily: "var(--font-mono)",
+                  background: "rgba(56, 189, 248, 0.16)",
+                  border: "1px solid var(--accent)",
+                  color: "var(--accent)",
                 }}
-                title="Remove skill"
               >
-                <X size={11} />
-              </button>
-            </span>
+                /{selectedSkillBadge.name}
+                <button
+                  onClick={() => setSelectedSkillBadge(null)}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    color: "var(--text-1)",
+                    padding: 0,
+                  }}
+                  title="Remove skill"
+                >
+                  <X size={11} />
+                </button>
+              </span>
+            )}
+            {attachedSnippet?.text && (
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                  padding: "2px 8px",
+                  borderRadius: 999,
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  background: "rgba(16, 185, 129, 0.16)",
+                  border: "1px solid var(--green)",
+                  color: "var(--green)",
+                }}
+                title={attachedSnippet.text.slice(0, 300)}
+              >
+                Terminal Snippet ({attachedSnippet.text.split(/\r?\n/).length}L)
+                <button
+                  onClick={() => onClearAttachedSnippet?.()}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    color: "var(--text-1)",
+                    padding: 0,
+                  }}
+                  title="Remove attached snippet"
+                >
+                  <X size={11} />
+                </button>
+              </span>
+            )}
             <span style={{ fontSize: 11, color: "var(--text-2)" }}>
-              Type details or press Enter to run
+              Type details or press Enter to send
             </span>
           </div>
         )}
 
-        <div className="chat-input-bar" style={selectedSkillBadge ? { borderTop: "none" } : undefined}>
+        <div
+          className="chat-input-bar"
+          style={selectedSkillBadge || attachedSnippet?.text ? { borderTop: "none" } : undefined}
+        >
           <textarea
             ref={chatInputRef}
             placeholder="Ask AI or type / to wake up a skill... (Enter to send)"
@@ -1311,7 +1376,7 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
             className="btn-primary"
             style={{ height: 40 }}
             onClick={() => sendMessage()}
-            disabled={!input.trim() && !selectedSkillBadge}
+            disabled={!input.trim() && !selectedSkillBadge && !attachedSnippet?.text}
           >
             <Send size={14} />
           </button>
