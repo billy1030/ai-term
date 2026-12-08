@@ -66,7 +66,7 @@ model = "your-fallback-model-name"
 
 ## Quick Start
 
-1. Download and unzip the latest release package (`ai-term-v0.2.1-win-x64.zip`).
+1. Download and unzip the latest release package (`ai-term-v0.2.2-win-x64.zip`).
 2. Copy `config.example.toml` to `config.toml` and fill in your API key(s).
 3. Double-click `ai-term.exe` (or `startup.bat`).
 
