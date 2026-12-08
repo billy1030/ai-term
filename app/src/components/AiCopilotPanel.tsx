@@ -51,6 +51,7 @@ interface AiCopilotPanelProps {
   attachedSnippet?: { id: number; text: string } | null;
   onClearAttachedSnippet?: () => void;
   autoLinkSessionIds?: string[];
+  onSaveLinkedGroup?: (linkedIds: string[]) => void;
 }
 
 const QUICK_PROMPTS = [
@@ -100,6 +101,7 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
   attachedSnippet,
   onClearAttachedSnippet,
   autoLinkSessionIds,
+  onSaveLinkedGroup,
 }) => {
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [plan, setPlan] = useState<PlanItem[]>([]);
@@ -865,6 +867,28 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
               </button>
             );
           })}
+          {linkedSessionIds.length > 0 && onSaveLinkedGroup && (
+            <button
+              onClick={() => onSaveLinkedGroup([sessionId, ...linkedSessionIds])}
+              style={{
+                marginLeft: "auto",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 4,
+                padding: "2px 8px",
+                borderRadius: 999,
+                fontSize: 10.5,
+                fontWeight: 600,
+                background: "var(--bg-2)",
+                border: "1px solid var(--accent)",
+                color: "var(--accent)",
+                cursor: "pointer",
+              }}
+              title="Save these linked hosts as a reusable Launch Group in the left sidebar"
+            >
+              + Save Group
+            </button>
+          )}
         </div>
       )}
 

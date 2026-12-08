@@ -392,7 +392,28 @@ export default function App() {
     setNewGroupName("");
     setNewGroupHostIds([]);
     setShowGroupModal(false);
+    setSidebarTab("groups");
+    setShowSidebar(true);
     notify(`Saved launch group "${name}"`);
+  };
+
+  const handleSaveLinkedAsGroup = (sessionIds: string[]) => {
+    const matchedSessions = sessionIds
+      .map((id) => sessions.find((s) => s.session_id === id))
+      .filter((s): s is SessionInfo => Boolean(s));
+    const matchedHostIds: string[] = [];
+    for (const s of matchedSessions) {
+      const h =
+        hosts.find((x) => x.name === s.name) ||
+        hosts.find((x) => x.host === s.host && x.username === s.username && x.port === s.port);
+      if (h && !matchedHostIds.includes(h.id)) {
+        matchedHostIds.push(h.id);
+      }
+    }
+    const suggestedName = matchedSessions.map((s) => s.name).join(" + ");
+    setNewGroupName(suggestedName);
+    setNewGroupHostIds(matchedHostIds);
+    setShowGroupModal(true);
   };
 
   const paletteActions = React.useMemo(() => {
@@ -1317,6 +1338,7 @@ export default function App() {
                         setAttachedSnippets((prev) => ({ ...prev, [s.session_id]: null }))
                       }
                       autoLinkSessionIds={autoLinkMap[s.session_id]}
+                      onSaveLinkedGroup={handleSaveLinkedAsGroup}
                     />
                   </div>
                 );
