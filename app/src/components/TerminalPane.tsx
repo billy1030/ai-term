@@ -124,7 +124,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     });
 
     term.attachCustomKeyEventHandler((ev) => {
-      if (ev.type === "keydown" && ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === "a") {
+      if (ev.type === "keydown" && ev.altKey && ev.shiftKey && ev.key.toLowerCase() === "a") {
         const sel = term.getSelection().trim();
         if (sel && onAskAi) {
           ev.preventDefault();
@@ -277,7 +277,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
                 termRef.current?.clearSelection();
                 setSelectedText("");
               }}
-              title="Attach selected terminal text to AI Assistant (Ctrl+Shift+A)"
+              title="Attach selected terminal text to AI Assistant (Alt+Shift+A)"
             >
               <Sparkles size={12} /> Ask AI ({selectedText.split(/\r?\n/).length}L)
             </button>

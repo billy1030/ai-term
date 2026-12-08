@@ -19,7 +19,7 @@ Desktop SSH terminal app with a built-in AI assistant that connects to multiple 
 - **Live Screen-Aware AI Assistant & Multi-Host Linked Sessions:**
   - Sees a clean, ANSI-stripped, secret-redacted view of your live terminal screen and scrollback.
   - **Multi-Host Linked Sessions & Launch Groups:** Save multi-host **Launch Groups** to connect and auto-link 2+ hosts in one click, or manually link open SSH tabs (`Link Hosts:`) into a single AI conversation so the AI reads live screens across devices and routes approved commands to each targeted host.
-  - **Highlight → Ask AI (`Ctrl+Shift+A`):** Select any error or output lines in the terminal and click the floating **Ask AI** pill to attach that exact snippet into the AI prompt.
+  - **Highlight → Ask AI (`Alt+Shift+A`):** Select any error or output lines in the terminal and click the floating **Ask AI** pill to attach that exact snippet into the AI prompt.
   - **Command Palette (`Ctrl+K`):** Instant keyboard launcher to launch host groups, connect SSH hosts, switch tabs, or toggle panels.
   - Full GitHub Flavored Markdown (GFM) rendering for headings, lists, inline code, code blocks, and tables.
   - **Execution Plan** checklist for multi-step tasks.
