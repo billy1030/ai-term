@@ -128,6 +128,101 @@ class AgentSession:
             except Exception:
                 pass
 
+    async def compact(
+        self,
+        send_event: EventSender,
+        provider_override: Optional[str] = None,
+        model_override: Optional[str] = None,
+    ) -> None:
+        """Summarize and compress conversation history to save context tokens."""
+        self.settings = get_settings()
+        if len(self.messages) <= 2:
+            await send_event(
+                {
+                    "type": "status",
+                    "message": "Conversation is already compact (<= 2 messages).",
+                }
+            )
+            return
+
+        before_msgs = len(self.messages)
+        before_chars = sum(len(m.content) for m in self.messages)
+        before_est_tok = max(1, before_chars // 4)
+
+        await send_event(
+            {
+                "type": "status",
+                "message": f"Compacting {before_msgs} messages (~{before_est_tok:,} tokens)...",
+            }
+        )
+
+        transcript_parts: List[str] = []
+        for m in self.messages:
+            transcript_parts.append(f"[{m.role.upper()}]\n{m.content[:2500]}")
+        transcript = "\n\n".join(transcript_parts)[-28000:]
+
+        compact_prompt = (
+            "You are compacting an SSH operations chat history into a concise working memory. "
+            "Preserve ONLY actionable facts needed to continue seamlessly: "
+            "1) Hosts/IPs/devices involved, 2) Key findings & errors, 3) Exact config/commands already applied, "
+            "4) Pending tasks or next steps. Keep it short, structured with bullets, and under 350 words."
+        )
+        compact_messages = [
+            ChatMessage(
+                role="user",
+                content=f"Compact the following conversation history:\n\n{transcript}",
+            )
+        ]
+
+        provider = self._resolve_provider(provider_override, model_override)
+        chunks: List[str] = []
+        try:
+            async for token in provider.stream_chat(compact_messages, system_prompt=compact_prompt):
+                chunks.append(token)
+        except Exception as primary_exc:
+            fb_name = self.settings.general.fallback_provider
+            if fb_name and fb_name.lower() != provider.name.lower():
+                fb_provider = get_provider(
+                    name=fb_name,
+                    model=self.settings.general.fallback_model,
+                    settings=self.settings,
+                    validate=True,
+                )
+                async for token in fb_provider.stream_chat(compact_messages, system_prompt=compact_prompt):
+                    chunks.append(token)
+            else:
+                await send_event({"type": "error", "message": f"Compact failed: {primary_exc}"})
+                return
+
+        summary = "".join(chunks).strip()
+        if not summary:
+            await send_event({"type": "error", "message": "Compact produced an empty summary."})
+            return
+
+        self.messages = [
+            ChatMessage(
+                role="user",
+                content=f"[Compacted Conversation Summary]\n{summary}",
+            ),
+            ChatMessage(
+                role="assistant",
+                content="Understood. I have the compacted session context and am ready to continue.",
+            ),
+        ]
+        self._save_messages()
+
+        after_est_tok = max(1, sum(len(m.content) for m in self.messages) // 4)
+        await send_event(
+            {
+                "type": "compacted",
+                "summary": summary,
+                "before_messages": before_msgs,
+                "after_messages": len(self.messages),
+                "before_est_tokens": before_est_tok,
+                "after_est_tokens": after_est_tok,
+            }
+        )
+
     def request_stop(self) -> None:
         self._cancel_requested = True
         for fut in list(self._pending_approvals.values()):

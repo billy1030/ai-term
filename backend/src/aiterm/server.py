@@ -798,6 +798,17 @@ async def ws_ai(websocket: WebSocket, session_id: str) -> None:
                 if active_turn and not active_turn.done():
                     active_turn.cancel()
                 await send_event({"type": "stopped", "message": "Stopped by user."})
+            elif msg_type == "compact":
+                if active_turn and not active_turn.done():
+                    await send_event({"type": "error", "message": "Stop the running task before compacting."})
+                    continue
+                active_turn = asyncio.create_task(
+                    agent.compact(
+                        send_event=send_event,
+                        provider_override=msg.get("provider"),
+                        model_override=msg.get("model"),
+                    )
+                )
             elif msg_type == "clear":
                 agent.clear()
                 await send_event({"type": "cleared"})

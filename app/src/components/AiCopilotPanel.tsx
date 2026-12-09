@@ -55,6 +55,41 @@ interface AiCopilotPanelProps {
   onSaveLinkedGroup?: (linkedIds: string[]) => void;
 }
 
+const BUILTIN_SLASH_COMMANDS: { name: string; description: string }[] = [
+  {
+    name: "compact",
+    description: "Summarize and compress conversation history to save context tokens",
+  },
+  {
+    name: "clear",
+    description: "Clear AI chat history, plan, and saved context for this host",
+  },
+  {
+    name: "export",
+    description: "Export this AI conversation to a Markdown (.md) file",
+  },
+  {
+    name: "screen",
+    description: "Inspect the live redacted terminal screen sent to AI",
+  },
+  {
+    name: "learn",
+    description: "Extract reusable SKILL.md skills from this troubleshooting session",
+  },
+  {
+    name: "stats",
+    description: "Show cumulative LLM token, cache, and turn statistics for this session",
+  },
+  {
+    name: "help",
+    description: "List built-in slash commands and keyboard shortcuts",
+  },
+];
+
+type SlashEntry =
+  | { kind: "command"; name: string; description: string }
+  | { kind: "skill"; name: string; description: string; skill: SkillMetadata };
+
 const QUICK_PROMPTS = [
   "What is currently on my terminal screen?",
   "Fix the error shown on screen",
@@ -214,18 +249,112 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
     activeEl?.scrollIntoView({ block: "nearest" });
   }, [showSlashMenu, slashSelectedIndex, slashFilter]);
 
-  const filteredSlashSkills = availableSkills.filter((s) => {
+  const slashEntries: SlashEntry[] = React.useMemo(() => {
     const q = slashFilter.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      s.name.toLowerCase().includes(q) ||
-      (s.description || "").toLowerCase().includes(q) ||
-      (s.triggers || []).some((t) => t.toLowerCase().includes(q))
-    );
-  });
+    const cmds: SlashEntry[] = BUILTIN_SLASH_COMMANDS.filter(
+      (c) => !q || c.name.includes(q) || c.description.toLowerCase().includes(q)
+    ).map((c) => ({ kind: "command", name: c.name, description: c.description }));
 
-  const handleSelectSlashSkill = (skill: SkillMetadata) => {
-    setSelectedSkillBadge(skill);
+    const skills: SlashEntry[] = availableSkills
+      .filter((s) => {
+        if (!q) return true;
+        return (
+          s.name.toLowerCase().includes(q) ||
+          (s.description || "").toLowerCase().includes(q) ||
+          (s.triggers || []).some((t) => t.toLowerCase().includes(q))
+        );
+      })
+      .map((s) => ({
+        kind: "skill",
+        name: s.name,
+        description: s.description || "",
+        skill: s,
+      }));
+
+    return [...cmds, ...skills];
+  }, [availableSkills, slashFilter]);
+
+  const executeBuiltinCommand = (cmdName: string): boolean => {
+    const cmd = cmdName.toLowerCase();
+    setShowSlashMenu(false);
+    setSlashFilter("");
+    setSlashSelectedIndex(0);
+    setInput("");
+    setSelectedSkillBadge(null);
+
+    if (cmd === "compact") {
+      if (running || wsRef.current?.readyState !== WebSocket.OPEN) return true;
+      setRunning(true);
+      wsRef.current.send(
+        JSON.stringify({
+          type: "compact",
+          provider: selectedProvider || null,
+          model: selectedModel || null,
+        })
+      );
+      return true;
+    }
+    if (cmd === "clear") {
+      wsRef.current?.send(JSON.stringify({ type: "clear" }));
+      return true;
+    }
+    if (cmd === "export") {
+      if (turns.length > 0) {
+        exportMarkdown();
+      } else {
+        setTurns((prev) => [
+          ...prev,
+          { id: `sys-${Date.now()}`, role: "system", content: "Nothing to export yet." },
+        ]);
+      }
+      return true;
+    }
+    if (cmd === "screen") {
+      previewScreen();
+      return true;
+    }
+    if (cmd === "learn") {
+      setShowLearnModal(true);
+      return true;
+    }
+    if (cmd === "stats") {
+      const lastWithStats = [...turns].reverse().find((t) => t.stats)?.stats;
+      const summary = lastWithStats
+        ? `Session Stats — Turns: ${lastWithStats.session_turns ?? 1} · Total: ${(
+            lastWithStats.session_total_tokens ?? lastWithStats.total_tokens
+          ).toLocaleString()} tok · Cached: ${(
+            lastWithStats.session_cache_read_tokens ?? lastWithStats.cache_read_tokens
+          ).toLocaleString()} tok · Last model: ${lastWithStats.provider}/${lastWithStats.model}`
+        : "No LLM statistics recorded in this session yet.";
+      setTurns((prev) => [
+        ...prev,
+        { id: `sys-${Date.now()}`, role: "system", content: summary },
+      ]);
+      return true;
+    }
+    if (cmd === "help") {
+      const helpLines = [
+        "**Built-in Slash Commands:**",
+        ...BUILTIN_SLASH_COMMANDS.map((c) => `- \`/${c.name}\` — ${c.description}`),
+        "",
+        "**Shortcuts:** `Ctrl+K` Command Palette · `Alt+Shift+A` Attach highlighted terminal text · `Esc` Stop running AI",
+      ].join("\n");
+      setTurns((prev) => [
+        ...prev,
+        { id: `help-${Date.now()}`, role: "assistant", content: helpLines },
+      ]);
+      return true;
+    }
+    return false;
+  };
+
+  const handleSelectSlashEntry = (entry: SlashEntry) => {
+    if (entry.kind === "command") {
+      executeBuiltinCommand(entry.name);
+      setTimeout(() => chatInputRef.current?.focus(), 30);
+      return;
+    }
+    setSelectedSkillBadge(entry.skill);
     setShowSlashMenu(false);
     setSlashFilter("");
     setSlashSelectedIndex(0);
@@ -446,6 +575,21 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
           });
           break;
         }
+        case "compacted": {
+          setRunning(false);
+          const notice = `Compacted ${msg.before_messages} messages → ${msg.after_messages} (~${Number(
+            msg.before_est_tokens || 0
+          ).toLocaleString()} → ~${Number(msg.after_est_tokens || 0).toLocaleString()} tokens)`;
+          setTurns([
+            { id: `cmp-sys-${Date.now()}`, role: "system", content: notice },
+            {
+              id: `cmp-ast-${Date.now() + 1}`,
+              role: "assistant",
+              content: `**Compacted Session Summary**\n\n${msg.summary || ""}`,
+            },
+          ]);
+          break;
+        }
         case "cleared":
           setTurns([]);
           setPlan([]);
@@ -502,6 +646,16 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
     const raw = (text ?? input).trim();
     const badge = text === undefined ? selectedSkillBadge : null;
     const snippet = text === undefined ? attachedSnippet?.text?.trim() : "";
+
+    // Check if user typed a built-in slash command directly (e.g. "/compact")
+    if (text === undefined && !badge && !snippet && raw.startsWith("/")) {
+      const cmdToken = raw.slice(1).split(/\s+/)[0].toLowerCase();
+      if (BUILTIN_SLASH_COMMANDS.some((c) => c.name === cmdToken)) {
+        executeBuiltinCommand(cmdToken);
+        return;
+      }
+    }
+
     const baseText = badge
       ? raw
         ? `/${badge.name} ${raw}`
@@ -1294,27 +1448,28 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
               }}
             >
               <span>
-                Skills ({workspace})
-                {filteredSlashSkills.length > 0
-                  ? ` · ${Math.min(slashSelectedIndex + 1, filteredSlashSkills.length)}/${filteredSlashSkills.length}`
+                Commands &amp; Skills ({workspace})
+                {slashEntries.length > 0
+                  ? ` · ${Math.min(slashSelectedIndex + 1, slashEntries.length)}/${slashEntries.length}`
                   : ""}
               </span>
               <span>↑↓ navigate · Enter/Tab select · Esc close</span>
             </div>
-            {filteredSlashSkills.length === 0 ? (
+            {slashEntries.length === 0 ? (
               <div style={{ padding: "8px 6px", fontSize: 12, color: "var(--text-2)" }}>
-                No matching skills for <code>/{slashFilter}</code>
+                No matching commands or skills for <code>/{slashFilter}</code>
               </div>
             ) : (
-              filteredSlashSkills.map((skill, idx) => {
+              slashEntries.map((entry, idx) => {
                 const isSelected = idx === slashSelectedIndex;
+                const badgeLabel = entry.kind === "command" ? "command" : entry.skill.scope;
                 return (
                   <div
-                    key={`${skill.scope}-${skill.name}`}
+                    key={`${entry.kind}-${entry.name}`}
                     data-slash-idx={idx}
                     onMouseDown={(e) => {
                       e.preventDefault();
-                      handleSelectSlashSkill(skill);
+                      handleSelectSlashEntry(entry);
                     }}
                     onMouseEnter={() => setSlashSelectedIndex(idx)}
                     style={{
@@ -1331,22 +1486,30 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
                     }}
                   >
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                      <span style={{ fontWeight: 600, fontSize: 12.5, color: "var(--accent)", fontFamily: "var(--font-mono)" }}>
-                        /{skill.name}
+                      <span
+                        style={{
+                          fontWeight: 600,
+                          fontSize: 12.5,
+                          color: entry.kind === "command" ? "var(--green)" : "var(--accent)",
+                          fontFamily: "var(--font-mono)",
+                        }}
+                      >
+                        /{entry.name}
                       </span>
                       <span
                         style={{
                           fontSize: 10,
                           padding: "1px 6px",
                           borderRadius: 999,
-                          background: "var(--bg-3)",
-                          color: "var(--text-2)",
+                          background:
+                            entry.kind === "command" ? "rgba(16, 185, 129, 0.16)" : "var(--bg-3)",
+                          color: entry.kind === "command" ? "var(--green)" : "var(--text-2)",
                         }}
                       >
-                        {skill.scope}
+                        {badgeLabel}
                       </span>
                     </div>
-                    {skill.description && (
+                    {entry.description && (
                       <div
                         style={{
                           fontSize: 11.5,
@@ -1356,7 +1519,7 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
                           textOverflow: "ellipsis",
                         }}
                       >
-                        {skill.description}
+                        {entry.description}
                       </div>
                     )}
                   </div>
@@ -1473,24 +1636,24 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
                 if (e.key === "ArrowDown") {
                   e.preventDefault();
                   setSlashSelectedIndex((prev) =>
-                    filteredSlashSkills.length ? (prev + 1) % filteredSlashSkills.length : 0
+                    slashEntries.length ? (prev + 1) % slashEntries.length : 0
                   );
                   return;
                 }
                 if (e.key === "ArrowUp") {
                   e.preventDefault();
                   setSlashSelectedIndex((prev) =>
-                    filteredSlashSkills.length
-                      ? (prev - 1 + filteredSlashSkills.length) % filteredSlashSkills.length
+                    slashEntries.length
+                      ? (prev - 1 + slashEntries.length) % slashEntries.length
                       : 0
                   );
                   return;
                 }
-                if ((e.key === "Enter" || e.key === "Tab") && filteredSlashSkills.length > 0) {
+                if ((e.key === "Enter" || e.key === "Tab") && slashEntries.length > 0) {
                   e.preventDefault();
                   const chosen =
-                    filteredSlashSkills[Math.min(slashSelectedIndex, filteredSlashSkills.length - 1)];
-                  if (chosen) handleSelectSlashSkill(chosen);
+                    slashEntries[Math.min(slashSelectedIndex, slashEntries.length - 1)];
+                  if (chosen) handleSelectSlashEntry(chosen);
                   return;
                 }
                 if (e.key === "Escape") {
