@@ -1467,6 +1467,44 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
       </div>
 
       <div className="quick-chips">
+        <button
+          className="chip"
+          style={{
+            background: "rgba(16, 185, 129, 0.16)",
+            borderColor: "var(--green)",
+            color: "var(--green)",
+            fontWeight: 600,
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 4,
+          }}
+          disabled={running && !pendingProposalId}
+          onClick={handleGoAhead}
+          title={
+            pendingProposalId
+              ? "Approve and run the pending command"
+              : "Tell AI Assistant to go ahead with the next step"
+          }
+        >
+          <Play size={11} /> Go Ahead
+        </button>
+        <button
+          className="chip"
+          style={{
+            background: "rgba(56, 189, 248, 0.14)",
+            borderColor: "var(--accent)",
+            color: "var(--accent)",
+            fontWeight: 600,
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 4,
+          }}
+          disabled={running}
+          onClick={() => sendMessage("Continue unfinished tasks")}
+          title="Ask AI Assistant to resume any unfinished tasks from this conversation or plan"
+        >
+          <FastForward size={11} /> Continue unfinished tasks
+        </button>
         {QUICK_PROMPTS.map((q) => (
           <button key={q} className="chip" disabled={running} onClick={() => sendMessage(q)}>
             {q}
@@ -1763,25 +1801,6 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
               }
             }}
           />
-        <button
-          className="btn-primary"
-          style={{
-            height: 40,
-            background: "var(--green)",
-            color: "#051b11",
-            whiteSpace: "nowrap",
-            padding: "0 10px",
-          }}
-          disabled={running && !pendingProposalId}
-          onClick={handleGoAhead}
-          title={
-            pendingProposalId
-              ? "Approve and run the pending command"
-              : "Tell AI Assistant to go ahead with the next step"
-          }
-        >
-          <Play size={12} /> Go Ahead
-        </button>
         {running ? (
           <button
             style={{
