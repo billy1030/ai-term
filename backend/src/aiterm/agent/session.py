@@ -223,6 +223,50 @@ class AgentSession:
             }
         )
 
+    def import_markdown(self, markdown_text: str, filename: str = "imported.md") -> List[Dict[str, str]]:
+        """Parse an exported AI-Term Markdown transcript (or any .md context) into conversation memory."""
+        raw = PrivacyGuard.redact_credentials(markdown_text.strip())
+        if not raw:
+            return []
+
+        # Match AI-Term exported headers: "### #1 — You" / "### #2 — AI Assistant"
+        header_re = re.compile(
+            r"^###\s+#\d+\s+[—-]\s+(You|AI Assistant)\s*$",
+            flags=re.MULTILINE | re.IGNORECASE,
+        )
+        matches = list(header_re.finditer(raw))
+        imported_msgs: List[ChatMessage] = []
+
+        if matches:
+            for i, m in enumerate(matches):
+                role_str = m.group(1).strip().lower()
+                role = "user" if role_str == "you" else "assistant"
+                start = m.end()
+                end = matches[i + 1].start() if i + 1 < len(matches) else len(raw)
+                body = raw[start:end].strip()
+                # Strip trailing LLM stats quote lines if present
+                body = re.sub(r"\n?>\s*\*LLM Stats:\*[^\n]*$", "", body).strip()
+                if body:
+                    imported_msgs.append(ChatMessage(role=role, content=body[:12000]))
+        else:
+            # Generic Markdown document — load as working context so user can continue seamlessly
+            imported_msgs.append(
+                ChatMessage(
+                    role="user",
+                    content=f"[Imported Markdown: {filename}]\n\n{raw[:20000]}",
+                )
+            )
+            imported_msgs.append(
+                ChatMessage(
+                    role="assistant",
+                    content=f"Loaded `{filename}` into session context. What would you like to do next?",
+                )
+            )
+
+        self.messages = imported_msgs[-40:]
+        self._save_messages()
+        return [{"role": m.role, "content": m.content} for m in self.messages]
+
     def request_stop(self) -> None:
         self._cancel_requested = True
         for fut in list(self._pending_approvals.values()):

@@ -309,6 +309,32 @@ async fn pick_open_zip_path() -> Result<Option<String>, String> {
     .map_err(|e| format!("Dialog task failed: {}", e))?
 }
 
+#[tauri::command]
+async fn pick_open_markdown_file() -> Result<Option<(String, String)>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter("Markdown", &["md", "markdown", "txt"])
+            .add_filter("All Files", &["*"]);
+        if let Some(dir) = default_downloads_dir() {
+            dialog = dialog.set_directory(dir);
+        }
+        match dialog.pick_file() {
+            Some(path) => {
+                let content = fs::read_to_string(&path)
+                    .map_err(|e| format!("Failed to read file: {}", e))?;
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "imported.md".to_string());
+                Ok(Some((name, content)))
+            }
+            None => Ok(None),
+        }
+    })
+    .await
+    .map_err(|e| format!("Dialog task failed: {}", e))?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let child = spawn_backend();
@@ -334,7 +360,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             save_markdown_file,
             pick_save_path,
-            pick_open_zip_path
+            pick_open_zip_path,
+            pick_open_markdown_file
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {

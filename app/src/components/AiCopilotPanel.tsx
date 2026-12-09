@@ -22,6 +22,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Upload,
   X,
   XCircle,
 } from "lucide-react";
@@ -67,6 +68,10 @@ const BUILTIN_SLASH_COMMANDS: { name: string; description: string }[] = [
   {
     name: "export",
     description: "Export this AI conversation to a Markdown (.md) file",
+  },
+  {
+    name: "import",
+    description: "Import a Markdown (.md) conversation or runbook into this AI session",
   },
   {
     name: "screen",
@@ -307,6 +312,10 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
           { id: `sys-${Date.now()}`, role: "system", content: "Nothing to export yet." },
         ]);
       }
+      return true;
+    }
+    if (cmd === "import") {
+      importMarkdown();
       return true;
     }
     if (cmd === "screen") {
@@ -590,6 +599,27 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
           ]);
           break;
         }
+        case "imported": {
+          setRunning(false);
+          const importedList = Array.isArray(msg.turns) ? msg.turns : [];
+          const nextTurns: ChatTurn[] = [
+            {
+              id: `imp-sys-${Date.now()}`,
+              role: "system",
+              content: `Imported ${importedList.length} message(s) from ${msg.filename || "Markdown"}`,
+            },
+            ...importedList.map(
+              (t: { role?: string; content?: string }, i: number): ChatTurn => ({
+                id: `imp-${Date.now()}-${i}`,
+                role: t.role === "user" ? "user" : "assistant",
+                content: String(t.content || ""),
+              })
+            ),
+          ];
+          setTurns(nextTurns);
+          setPlan([]);
+          break;
+        }
         case "cleared":
           setTurns([]);
           setPlan([]);
@@ -743,6 +773,39 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
     }
   };
 
+  const importFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const sendImportedMarkdown = (filename: string, content: string) => {
+    if (!content.trim() || wsRef.current?.readyState !== WebSocket.OPEN) return;
+    wsRef.current.send(
+      JSON.stringify({
+        type: "import_markdown",
+        filename,
+        content,
+      })
+    );
+  };
+
+  const importMarkdown = async () => {
+    if (running) return;
+    try {
+      const isTauri =
+        typeof window !== "undefined" &&
+        ("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
+      if (isTauri) {
+        const picked = await invoke<[string, string] | null>("pick_open_markdown_file");
+        if (picked && picked[1]) {
+          sendImportedMarkdown(picked[0], picked[1]);
+        }
+        return;
+      }
+      importFileInputRef.current?.click();
+    } catch (err) {
+      setExportStatus(`Import failed: ${err instanceof Error ? err.message : String(err)}`);
+      setTimeout(() => setExportStatus(null), 5000);
+    }
+  };
+
   const exportMarkdown = async () => {
     const lines: string[] = [];
     const now = new Date();
@@ -885,6 +948,27 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
             data-tooltip="Inspect live screen sent to AI"
           >
             <Eye size={13} />
+          </button>
+          <input
+            ref={importFileInputRef}
+            type="file"
+            accept=".md,.markdown,.txt"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              file.text().then((txt) => sendImportedMarkdown(file.name, txt));
+              e.target.value = "";
+            }}
+          />
+          <button
+            className="icon-btn"
+            onClick={importMarkdown}
+            disabled={running}
+            title="Import conversation from Markdown (.md)"
+            data-tooltip="Import chat from Markdown (.md)"
+          >
+            <Upload size={13} />
           </button>
           <button
             className="icon-btn"

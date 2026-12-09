@@ -809,6 +809,23 @@ async def ws_ai(websocket: WebSocket, session_id: str) -> None:
                         model_override=msg.get("model"),
                     )
                 )
+            elif msg_type == "import_markdown":
+                if active_turn and not active_turn.done():
+                    await send_event({"type": "error", "message": "Stop the running task before importing."})
+                    continue
+                md_text = str(msg.get("content", ""))
+                md_name = str(msg.get("filename", "imported.md"))
+                imported_turns = agent.import_markdown(md_text, filename=md_name)
+                if not imported_turns:
+                    await send_event({"type": "error", "message": "Markdown file was empty."})
+                else:
+                    await send_event(
+                        {
+                            "type": "imported",
+                            "filename": md_name,
+                            "turns": imported_turns,
+                        }
+                    )
             elif msg_type == "clear":
                 agent.clear()
                 await send_event({"type": "cleared"})
