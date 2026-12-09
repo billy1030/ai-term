@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "aiterm-backend"
-version = "0.2.2"
+version = "0.2.3"
 description = "AI SSH Terminal Backend - AsyncSSH, VT100 screen mirror, SFTP, and Multi-Provider AI Agent"
 requires-python = ">=3.11"
 dependencies = [
