@@ -6,7 +6,7 @@ from google import genai
 from google.genai import types
 from google.genai.errors import APIError
 
-from aiterm.providers.base import BaseProvider, ChatMessage
+from aiterm.providers.base import BaseProvider, ChatMessage, LLMUsage
 from aiterm.providers.errors import AuthenticationError, ProviderError, RateLimitError
 
 
@@ -42,12 +42,28 @@ class GeminiProvider(BaseProvider):
         config = types.GenerateContentConfig(system_instruction=system_prompt, temperature=0.2) if system_prompt else None
 
         try:
+            self.last_usage = None
             response = await client.aio.models.generate_content_stream(
                 model=self.model,
                 contents=contents,
                 config=config,
             )
             async for chunk in response:
+                um = getattr(chunk, "usage_metadata", None)
+                if um is not None:
+                    in_tok = int(getattr(um, "prompt_token_count", 0) or 0)
+                    out_tok = int(getattr(um, "candidates_token_count", 0) or 0)
+                    tot_tok = int(getattr(um, "total_token_count", 0) or (in_tok + out_tok))
+                    c_read = int(getattr(um, "cached_content_token_count", 0) or 0)
+                    think_tok = int(getattr(um, "thoughts_token_count", 0) or 0)
+                    self.last_usage = LLMUsage(
+                        input_tokens=in_tok,
+                        output_tokens=out_tok,
+                        total_tokens=tot_tok,
+                        cache_read_tokens=c_read,
+                        reasoning_tokens=think_tok,
+                        estimated=False,
+                    )
                 if chunk.text:
                     yield chunk.text
         except APIError as exc:

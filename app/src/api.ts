@@ -106,11 +106,32 @@ export interface CommandProposalItem {
   target_host?: string;
 }
 
+export interface TurnLlmStats {
+  provider: string;
+  model: string;
+  steps: number;
+  elapsed_seconds: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  reasoning_tokens: number;
+  cache_hit_pct: number;
+  ttft_ms: number;
+  tok_per_sec: number;
+  estimated: boolean;
+  session_total_tokens?: number;
+  session_cache_read_tokens?: number;
+  session_turns?: number;
+}
+
 export interface ChatTurn {
   id: string;
   role: "user" | "assistant" | "system";
   content: string;
   proposals?: CommandProposalItem[];
+  stats?: TurnLlmStats;
 }
 
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {

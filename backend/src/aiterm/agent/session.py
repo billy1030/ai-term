@@ -11,7 +11,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from aiterm.config.settings import AitermSettings, get_default_state_dir, get_settings
 from aiterm.mcp.manager import ScopedMCPManager, extract_mcp_calls
 from aiterm.privacy.guard import PrivacyGuard
-from aiterm.providers.base import BaseProvider, ChatMessage
+from aiterm.providers.base import BaseProvider, ChatMessage, LLMUsage
 from aiterm.providers.factory import get_provider
 from aiterm.providers.prompts import SYSTEM_PROMPT_SSH_AGENT
 from aiterm.providers.schema import extract_bash_commands, extract_plan
@@ -67,6 +67,15 @@ class AgentSession:
         self._cancel_requested = False
         self._running_command = False
         self._running_session: Optional[SSHSession] = None
+        self.session_stats: Dict[str, Any] = {
+            "turns": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0,
+        }
         self._load_messages()
 
     def _chat_file_path(self) -> Optional[Path]:
@@ -103,6 +112,15 @@ class AgentSession:
 
     def clear(self) -> None:
         self.messages.clear()
+        self.session_stats = {
+            "turns": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0,
+        }
         path = self._chat_file_path()
         if path and path.is_file():
             try:
@@ -226,16 +244,25 @@ class AgentSession:
         model_override: Optional[str],
         system_prompt: str,
         send_event: EventSender,
-    ) -> tuple[str, str, str]:
+    ) -> tuple[str, str, str, Optional[LLMUsage], float, float]:
         provider = self._resolve_provider(provider_override, model_override)
-        try:
+
+        async def _consume(p: BaseProvider) -> tuple[str, str, str, Optional[LLMUsage], float, float]:
             chunks: List[str] = []
-            async for token in provider.stream_chat(self.messages, system_prompt=system_prompt):
+            t0 = time.perf_counter()
+            ttft_ms: Optional[float] = None
+            async for token in p.stream_chat(self.messages, system_prompt=system_prompt):
                 if self._cancel_requested:
                     break
+                if ttft_ms is None and token:
+                    ttft_ms = (time.perf_counter() - t0) * 1000.0
                 chunks.append(token)
                 await send_event({"type": "token", "text": token})
-            return ("".join(chunks), provider.name, provider.model)
+            dur = max(0.001, time.perf_counter() - t0)
+            return ("".join(chunks), p.name, p.model, p.last_usage, ttft_ms or 0.0, dur)
+
+        try:
+            return await _consume(provider)
         except Exception as primary_exc:
             fb_name = self.settings.general.fallback_provider
             if fb_name and fb_name.lower() != provider.name.lower():
@@ -251,13 +278,7 @@ class AgentSession:
                     settings=self.settings,
                     validate=True,
                 )
-                chunks = []
-                async for token in fb_provider.stream_chat(self.messages, system_prompt=system_prompt):
-                    if self._cancel_requested:
-                        break
-                    chunks.append(token)
-                    await send_event({"type": "token", "text": token})
-                return ("".join(chunks), fb_provider.name, fb_provider.model)
+                return await _consume(fb_provider)
             raise
 
     async def run_turn(
@@ -329,18 +350,46 @@ class AgentSession:
         steps = 0
         used_provider = provider_override or self.settings.general.default_provider
         used_model = model_override or self.settings.general.model
+        turn_in = 0
+        turn_out = 0
+        turn_total = 0
+        turn_cache_read = 0
+        turn_cache_write = 0
+        turn_reasoning = 0
+        turn_estimated = False
+        first_ttft_ms = 0.0
+        total_llm_seconds = 0.0
 
         try:
             while steps < max_steps and not self._cancel_requested:
                 steps += 1
                 await send_event({"type": "assistant_start", "step": steps})
 
-                full_reply, used_provider, used_model = await self._stream_with_fallback(
+                (
+                    full_reply,
+                    used_provider,
+                    used_model,
+                    step_usage,
+                    step_ttft_ms,
+                    step_llm_sec,
+                ) = await self._stream_with_fallback(
                     provider_override=provider_override,
                     model_override=model_override,
                     system_prompt=system_prompt,
                     send_event=send_event,
                 )
+                if steps == 1:
+                    first_ttft_ms = step_ttft_ms
+                total_llm_seconds += step_llm_sec
+                if step_usage is not None:
+                    turn_in += step_usage.input_tokens
+                    turn_out += step_usage.output_tokens
+                    turn_total += step_usage.total_tokens or (step_usage.input_tokens + step_usage.output_tokens)
+                    turn_cache_read += step_usage.cache_read_tokens
+                    turn_cache_write += step_usage.cache_write_tokens
+                    turn_reasoning += step_usage.reasoning_tokens
+                    if step_usage.estimated:
+                        turn_estimated = True
 
                 self.messages.append(ChatMessage(role="assistant", content=full_reply))
                 await send_event({"type": "assistant_end", "step": steps, "content": full_reply})
@@ -555,6 +604,17 @@ class AgentSession:
                     )
 
             elapsed = time.perf_counter() - started_at
+            self.session_stats["turns"] += 1
+            self.session_stats["input_tokens"] += turn_in
+            self.session_stats["output_tokens"] += turn_out
+            self.session_stats["total_tokens"] += turn_total
+            self.session_stats["cache_read_tokens"] += turn_cache_read
+            self.session_stats["cache_write_tokens"] += turn_cache_write
+            self.session_stats["reasoning_tokens"] += turn_reasoning
+
+            tok_per_sec = round(turn_out / total_llm_seconds, 1) if total_llm_seconds > 0 and turn_out > 0 else 0.0
+            cache_hit_pct = round((turn_cache_read / turn_in) * 100.0, 1) if turn_in > 0 and turn_cache_read > 0 else 0.0
+
             self._save_messages()
             await send_event(
                 {
@@ -563,6 +623,19 @@ class AgentSession:
                     "elapsed_seconds": round(elapsed, 2),
                     "provider": used_provider,
                     "model": used_model,
+                    "usage": {
+                        "input_tokens": turn_in,
+                        "output_tokens": turn_out,
+                        "total_tokens": turn_total,
+                        "cache_read_tokens": turn_cache_read,
+                        "cache_write_tokens": turn_cache_write,
+                        "reasoning_tokens": turn_reasoning,
+                        "cache_hit_pct": cache_hit_pct,
+                        "ttft_ms": round(first_ttft_ms),
+                        "tok_per_sec": tok_per_sec,
+                        "estimated": turn_estimated,
+                    },
+                    "session_usage": dict(self.session_stats),
                 }
             )
         except asyncio.CancelledError:

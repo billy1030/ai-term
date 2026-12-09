@@ -10,7 +10,7 @@ from anthropic import (
     RateLimitError as AnthropicRateLimitError,
 )
 
-from aiterm.providers.base import BaseProvider, ChatMessage
+from aiterm.providers.base import BaseProvider, ChatMessage, LLMUsage
 from aiterm.providers.errors import AuthenticationError, ConnectionError, ProviderError, RateLimitError
 
 
@@ -42,6 +42,7 @@ class AnthropicProvider(BaseProvider):
         system_prompt: Optional[str] = None,
     ) -> AsyncIterator[str]:
         client = self._get_client()
+        self.last_usage = None
         payload = [
             {"role": "user" if msg.role in ("user", "system") else "assistant", "content": msg.content}
             for msg in messages
@@ -55,6 +56,24 @@ class AnthropicProvider(BaseProvider):
             ) as stream:
                 async for text in stream.text_stream:
                     yield text
+                try:
+                    final_msg = await stream.get_final_message()
+                    u = getattr(final_msg, "usage", None)
+                    if u is not None:
+                        in_tok = int(getattr(u, "input_tokens", 0) or 0)
+                        out_tok = int(getattr(u, "output_tokens", 0) or 0)
+                        c_read = int(getattr(u, "cache_read_input_tokens", 0) or 0)
+                        c_write = int(getattr(u, "cache_creation_input_tokens", 0) or 0)
+                        self.last_usage = LLMUsage(
+                            input_tokens=in_tok + c_read + c_write,
+                            output_tokens=out_tok,
+                            total_tokens=in_tok + c_read + c_write + out_tok,
+                            cache_read_tokens=c_read,
+                            cache_write_tokens=c_write,
+                            estimated=False,
+                        )
+                except Exception:
+                    pass
         except AnthropicAuthError as exc:
             raise AuthenticationError(provider="anthropic", message=f"Anthropic auth failed: {exc}") from exc
         except AnthropicRateLimitError as exc:

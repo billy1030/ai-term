@@ -14,12 +14,25 @@ class ChatMessage(BaseModel):
     content: str = Field(..., description="Message textual content")
 
 
+class LLMUsage(BaseModel):
+    """Token, prompt-cache, and reasoning usage returned by an LLM call."""
+
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    reasoning_tokens: int = 0
+    estimated: bool = False
+
+
 class BaseProvider(ABC):
     """Abstract base class for all aiterm model provider adapters."""
 
     def __init__(self, name: str, model: str) -> None:
         self.name = name
         self.model = model
+        self.last_usage: Optional[LLMUsage] = None
 
     @abstractmethod
     def validate_credentials(self) -> None:

@@ -32,6 +32,7 @@ import {
   SessionInfo,
   SettingsInfo,
   SkillMetadata,
+  TurnLlmStats,
   WS_BASE,
   apiFetch,
 } from "../api";
@@ -401,14 +402,50 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
             ];
           });
           break;
-        case "turn_done":
+        case "turn_done": {
           setRunning(false);
+          const u = msg.usage || {};
+          const su = msg.session_usage || {};
+          const turnStats: TurnLlmStats = {
+            provider: msg.provider || "",
+            model: msg.model || "",
+            steps: Number(msg.steps || 1),
+            elapsed_seconds: Number(msg.elapsed_seconds || 0),
+            input_tokens: Number(u.input_tokens || 0),
+            output_tokens: Number(u.output_tokens || 0),
+            total_tokens: Number(u.total_tokens || 0),
+            cache_read_tokens: Number(u.cache_read_tokens || 0),
+            cache_write_tokens: Number(u.cache_write_tokens || 0),
+            reasoning_tokens: Number(u.reasoning_tokens || 0),
+            cache_hit_pct: Number(u.cache_hit_pct || 0),
+            ttft_ms: Number(u.ttft_ms || 0),
+            tok_per_sec: Number(u.tok_per_sec || 0),
+            estimated: Boolean(u.estimated),
+            session_total_tokens: Number(su.total_tokens || 0),
+            session_cache_read_tokens: Number(su.cache_read_tokens || 0),
+            session_turns: Number(su.turns || 0),
+          };
+          const prefix = turnStats.estimated ? "~" : "";
+          const cacheSummary =
+            turnStats.cache_read_tokens > 0
+              ? ` • cache ${turnStats.cache_hit_pct}%`
+              : "";
           setTelemetry(
-            `${msg.provider}/${msg.model} • ${msg.steps} step${msg.steps === 1 ? "" : "s"} • ${
-              msg.elapsed_seconds
-            }s`
+            `${turnStats.provider}/${turnStats.model} • ${prefix}${turnStats.total_tokens.toLocaleString()} tok${cacheSummary} • ${turnStats.elapsed_seconds}s`
           );
+          setTurns((prev) => {
+            if (prev.length === 0) return prev;
+            const updated = [...prev];
+            for (let i = updated.length - 1; i >= 0; i--) {
+              if (updated[i].role === "assistant") {
+                updated[i] = { ...updated[i], stats: turnStats };
+                break;
+              }
+            }
+            return updated;
+          });
           break;
+        }
         case "cleared":
           setTurns([]);
           setPlan([]);
@@ -612,6 +649,19 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
           }
           lines.push(``);
         }
+      }
+      if (turn.stats) {
+        const s = turn.stats;
+        const pfx = s.estimated ? "~" : "";
+        const cachePart =
+          s.cache_read_tokens > 0
+            ? ` | Cache Hit: ${s.cache_read_tokens.toLocaleString()} (${s.cache_hit_pct}%)`
+            : "";
+        const thinkPart = s.reasoning_tokens > 0 ? ` | Think: ${s.reasoning_tokens.toLocaleString()}` : "";
+        lines.push(
+          `> *LLM Stats:* \`${s.provider}/${s.model}\` | In: ${pfx}${s.input_tokens.toLocaleString()} | Out: ${pfx}${s.output_tokens.toLocaleString()} | Total: ${pfx}${s.total_tokens.toLocaleString()}${cachePart}${thinkPart} | ${s.steps} step(s) | ${s.elapsed_seconds}s${s.tok_per_sec ? ` (${s.tok_per_sec} tok/s)` : ""}`
+        );
+        lines.push(``);
       }
     });
 
@@ -1104,6 +1154,75 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
               </div>
             ))}
             </div>
+            {turn.stats && (
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: "6px 10px",
+                  padding: "6px 11px",
+                  borderTop: "1px solid rgba(255, 255, 255, 0.06)",
+                  background: "rgba(0, 0, 0, 0.16)",
+                  fontSize: 10.5,
+                  fontFamily: "var(--font-mono)",
+                  color: "var(--text-2)",
+                }}
+              >
+                <span style={{ color: "var(--text-1)", fontWeight: 600 }}>
+                  {turn.stats.provider}/{turn.stats.model}
+                </span>
+                <span>
+                  In: {turn.stats.estimated ? "~" : ""}
+                  {turn.stats.input_tokens.toLocaleString()} · Out:{" "}
+                  {turn.stats.estimated ? "~" : ""}
+                  {turn.stats.output_tokens.toLocaleString()} · Total:{" "}
+                  <strong style={{ color: "var(--text-0)" }}>
+                    {turn.stats.estimated ? "~" : ""}
+                    {turn.stats.total_tokens.toLocaleString()}
+                  </strong>
+                </span>
+                {turn.stats.cache_read_tokens > 0 && (
+                  <span style={{ color: "var(--green)", fontWeight: 600 }}>
+                    Cache Hit: {turn.stats.cache_read_tokens.toLocaleString()} (
+                    {turn.stats.cache_hit_pct}%)
+                  </span>
+                )}
+                {turn.stats.cache_write_tokens > 0 && (
+                  <span style={{ color: "var(--accent)" }}>
+                    Cache Write: {turn.stats.cache_write_tokens.toLocaleString()}
+                  </span>
+                )}
+                {turn.stats.reasoning_tokens > 0 && (
+                  <span style={{ color: "var(--amber)" }}>
+                    Think: {turn.stats.reasoning_tokens.toLocaleString()}
+                  </span>
+                )}
+                <span>
+                  {turn.stats.steps} step{turn.stats.steps === 1 ? "" : "s"} ·{" "}
+                  {turn.stats.elapsed_seconds}s
+                  {turn.stats.tok_per_sec > 0 ? ` · ${turn.stats.tok_per_sec} tok/s` : ""}
+                  {turn.stats.ttft_ms > 0 ? ` · TTFT ${(turn.stats.ttft_ms / 1000).toFixed(2)}s` : ""}
+                </span>
+                {turn.stats.session_total_tokens && turn.stats.session_total_tokens > 0 ? (
+                  <span
+                    style={{
+                      marginLeft: "auto",
+                      padding: "1px 6px",
+                      borderRadius: 999,
+                      background: "var(--bg-3)",
+                      color: "var(--text-1)",
+                    }}
+                    title="Cumulative tokens across this AI session (resets on Clear)"
+                  >
+                    Session: {turn.stats.session_total_tokens.toLocaleString()} tok
+                    {turn.stats.session_cache_read_tokens && turn.stats.session_cache_read_tokens > 0
+                      ? ` (${turn.stats.session_cache_read_tokens.toLocaleString()} cached)`
+                      : ""}
+                  </span>
+                ) : null}
+              </div>
+            )}
           </div>
           );
         })}

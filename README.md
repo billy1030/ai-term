@@ -22,6 +22,7 @@ Desktop SSH terminal app with a built-in AI assistant that connects to multiple 
   - **Highlight → Ask AI (`Alt+Shift+A`):** Select any error or output lines in the terminal and click the floating **Ask AI** pill to attach that exact snippet into the AI prompt.
   - **Command Palette (`Ctrl+K`):** Instant keyboard launcher to launch host groups, connect SSH hosts, switch tabs, or toggle panels.
   - Full GitHub Flavored Markdown (GFM) rendering for headings, lists, inline code, code blocks, and tables.
+  - **LLM Telemetry & Token/Cache Statistics:** Displays per-turn and cumulative session statistics at the end of each AI response — input/output/total tokens, prompt cache hit & write counts (with hit %), reasoning tokens, steps, TTFT, elapsed time, and `tok/s` speed.
   - **Execution Plan** checklist for multi-step tasks.
   - Distinct bordered message cards with editable **Command Proposal Cards**, per-card **Target Host selector** in multi-host mode, **Copy** button, **Run / Run All / Insert / Cancel** controls (**Run All** automatically executes all remaining steps for the current request), **Go Ahead** quick action, 4-level **Run Mode** selector (**Ask Always**, **Auto [SAFE]**, **Auto [SAFE+MUT]**, **Full Auto (All)**), instant **Stop** (`Esc`), and 1-click **Export to Markdown (`.md`)** with a native **Save As** dialog.
 - **Deterministic Safety Gate & PrivacyGuard:**
