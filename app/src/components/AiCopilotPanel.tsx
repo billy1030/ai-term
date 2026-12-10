@@ -374,11 +374,41 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
   const copyCommand = async (id: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedId(id);
-      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
     } catch {
-      // ignore clipboard errors
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        return;
+      }
     }
+    setCopiedId(id);
+    setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
+  };
+
+  const formatTurnForCopy = (turn: ChatTurn): string => {
+    const parts: string[] = [];
+    const body =
+      turn.role === "assistant"
+        ? formatAssistantContent(turn.content, Boolean(turn.proposals?.length))
+        : turn.content;
+    if (body) parts.push(body);
+    if (turn.proposals?.length) {
+      for (const p of turn.proposals) {
+        const cmd = editedCommands[p.proposal_id] ?? p.command;
+        parts.push("```bash\n" + cmd + "\n```");
+        if (p.output !== undefined) {
+          parts.push("```text\n" + (p.output || "(no output)") + "\n```");
+        }
+      }
+    }
+    return parts.join("\n\n").trim();
   };
   const [telemetry, setTelemetry] = useState<string>("");
 
@@ -1392,7 +1422,10 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
               </div>
             ))}
             </div>
-            {turn.stats && (
+            {turn.role === "assistant" &&
+              (turn.stats ||
+                (!(running && idx === turns.length - 1) &&
+                  (Boolean(displayText) || Boolean(turn.proposals?.length)))) && (
               <div
                 style={{
                   display: "flex",
@@ -1407,58 +1440,90 @@ export const AiCopilotPanel: React.FC<AiCopilotPanelProps> = ({
                   color: "var(--text-2)",
                 }}
               >
-                <span style={{ color: "var(--text-1)", fontWeight: 600 }}>
-                  {turn.stats.provider}/{turn.stats.model}
-                </span>
-                <span>
-                  In: {turn.stats.estimated ? "~" : ""}
-                  {turn.stats.input_tokens.toLocaleString()} · Out:{" "}
-                  {turn.stats.estimated ? "~" : ""}
-                  {turn.stats.output_tokens.toLocaleString()} · Total:{" "}
-                  <strong style={{ color: "var(--text-0)" }}>
-                    {turn.stats.estimated ? "~" : ""}
-                    {turn.stats.total_tokens.toLocaleString()}
-                  </strong>
-                </span>
-                {turn.stats.cache_read_tokens > 0 && (
-                  <span style={{ color: "var(--green)", fontWeight: 600 }}>
-                    Cache Hit: {turn.stats.cache_read_tokens.toLocaleString()} (
-                    {turn.stats.cache_hit_pct}%)
-                  </span>
+                {turn.stats && (
+                  <>
+                    <span style={{ color: "var(--text-1)", fontWeight: 600 }}>
+                      {turn.stats.provider}/{turn.stats.model}
+                    </span>
+                    <span>
+                      In: {turn.stats.estimated ? "~" : ""}
+                      {turn.stats.input_tokens.toLocaleString()} · Out:{" "}
+                      {turn.stats.estimated ? "~" : ""}
+                      {turn.stats.output_tokens.toLocaleString()} · Total:{" "}
+                      <strong style={{ color: "var(--text-0)" }}>
+                        {turn.stats.estimated ? "~" : ""}
+                        {turn.stats.total_tokens.toLocaleString()}
+                      </strong>
+                    </span>
+                    {turn.stats.cache_read_tokens > 0 && (
+                      <span style={{ color: "var(--green)", fontWeight: 600 }}>
+                        Cache Hit: {turn.stats.cache_read_tokens.toLocaleString()} (
+                        {turn.stats.cache_hit_pct}%)
+                      </span>
+                    )}
+                    {turn.stats.cache_write_tokens > 0 && (
+                      <span style={{ color: "var(--accent)" }}>
+                        Cache Write: {turn.stats.cache_write_tokens.toLocaleString()}
+                      </span>
+                    )}
+                    {turn.stats.reasoning_tokens > 0 && (
+                      <span style={{ color: "var(--amber)" }}>
+                        Think: {turn.stats.reasoning_tokens.toLocaleString()}
+                      </span>
+                    )}
+                    <span>
+                      {turn.stats.steps} step{turn.stats.steps === 1 ? "" : "s"} ·{" "}
+                      {turn.stats.elapsed_seconds}s
+                      {turn.stats.tok_per_sec > 0 ? ` · ${turn.stats.tok_per_sec} tok/s` : ""}
+                      {turn.stats.ttft_ms > 0 ? ` · TTFT ${(turn.stats.ttft_ms / 1000).toFixed(2)}s` : ""}
+                    </span>
+                  </>
                 )}
-                {turn.stats.cache_write_tokens > 0 && (
-                  <span style={{ color: "var(--accent)" }}>
-                    Cache Write: {turn.stats.cache_write_tokens.toLocaleString()}
-                  </span>
-                )}
-                {turn.stats.reasoning_tokens > 0 && (
-                  <span style={{ color: "var(--amber)" }}>
-                    Think: {turn.stats.reasoning_tokens.toLocaleString()}
-                  </span>
-                )}
-                <span>
-                  {turn.stats.steps} step{turn.stats.steps === 1 ? "" : "s"} ·{" "}
-                  {turn.stats.elapsed_seconds}s
-                  {turn.stats.tok_per_sec > 0 ? ` · ${turn.stats.tok_per_sec} tok/s` : ""}
-                  {turn.stats.ttft_ms > 0 ? ` · TTFT ${(turn.stats.ttft_ms / 1000).toFixed(2)}s` : ""}
-                </span>
-                {turn.stats.session_total_tokens && turn.stats.session_total_tokens > 0 ? (
-                  <span
+                <div
+                  style={{
+                    marginLeft: "auto",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                >
+                  {turn.stats?.session_total_tokens && turn.stats.session_total_tokens > 0 ? (
+                    <span
+                      style={{
+                        padding: "1px 6px",
+                        borderRadius: 999,
+                        background: "var(--bg-3)",
+                        color: "var(--text-1)",
+                      }}
+                      title="Cumulative tokens across this AI session (resets on Clear)"
+                    >
+                      Session: {turn.stats.session_total_tokens.toLocaleString()} tok
+                      {turn.stats.session_cache_read_tokens && turn.stats.session_cache_read_tokens > 0
+                        ? ` (${turn.stats.session_cache_read_tokens.toLocaleString()} cached)`
+                        : ""}
+                    </span>
+                  ) : null}
+                  <button
+                    className="icon-btn"
                     style={{
-                      marginLeft: "auto",
-                      padding: "1px 6px",
-                      borderRadius: 999,
-                      background: "var(--bg-3)",
-                      color: "var(--text-1)",
+                      padding: "2px 6px",
+                      fontSize: 10.5,
+                      color: copiedId === `turn-${turn.id}` ? "var(--green)" : "var(--text-2)",
                     }}
-                    title="Cumulative tokens across this AI session (resets on Clear)"
+                    onClick={() => copyCommand(`turn-${turn.id}`, formatTurnForCopy(turn))}
+                    title="Copy this AI response output"
+                    aria-label="Copy this AI response output"
                   >
-                    Session: {turn.stats.session_total_tokens.toLocaleString()} tok
-                    {turn.stats.session_cache_read_tokens && turn.stats.session_cache_read_tokens > 0
-                      ? ` (${turn.stats.session_cache_read_tokens.toLocaleString()} cached)`
-                      : ""}
-                  </span>
-                ) : null}
+                    {copiedId === `turn-${turn.id}` ? (
+                      <>
+                        <Check size={12} color="var(--green)" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <Copy size={12} />
+                    )}
+                  </button>
+                </div>
               </div>
             )}
           </div>
