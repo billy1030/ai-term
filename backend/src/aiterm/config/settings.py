@@ -1,7 +1,10 @@
 """Configuration management for aiterm — compatible with aishell config.toml."""
 
+import json
 import os
+import re
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Type
 from pydantic import BaseModel, ConfigDict, Field
@@ -233,3 +236,240 @@ def load_settings(config_path: Optional[Path] = None) -> AitermSettings:
 
 
 get_settings = load_settings
+
+
+# ---------------------------------------------------------------------------
+# Safe config.toml read / update / atomic write helpers
+# ---------------------------------------------------------------------------
+
+_BARE_TOML_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_PROVIDER_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+
+
+def mask_api_key(key: Optional[str]) -> str:
+    """Return a masked preview of an API key (never expose plaintext over HTTP)."""
+    if not key:
+        return ""
+    raw = key.strip()
+    if len(raw) <= 8:
+        return "*" * max(4, len(raw))
+    return f"{raw[:4]}...{raw[-4:]}"
+
+
+def _format_toml_key(key: str) -> str:
+    if _BARE_TOML_KEY_RE.match(key):
+        return key
+    return json.dumps(key)
+
+
+def _format_toml_value(val: Any) -> str:
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    if isinstance(val, int):
+        return str(val)
+    if isinstance(val, float):
+        return repr(val)
+    if isinstance(val, Path):
+        return json.dumps(str(val))
+    if isinstance(val, str):
+        return json.dumps(val)
+    if isinstance(val, (list, tuple)):
+        return "[" + ", ".join(_format_toml_value(item) for item in val) + "]"
+    return json.dumps(str(val))
+
+
+def _serialize_toml_table(data: Dict[str, Any], prefix: Tuple[str, ...] = ()) -> List[str]:
+    lines: List[str] = []
+    scalars: List[Tuple[str, Any]] = []
+    subtables: List[Tuple[str, Dict[str, Any]]] = []
+    for k, v in data.items():
+        if v is None:
+            continue
+        if isinstance(v, dict):
+            subtables.append((k, v))
+        else:
+            scalars.append((k, v))
+
+    if prefix and (scalars or not subtables):
+        header = ".".join(_format_toml_key(part) for part in prefix)
+        lines.append(f"[{header}]")
+    for k, v in scalars:
+        lines.append(f"{_format_toml_key(k)} = {_format_toml_value(v)}")
+    if scalars and subtables:
+        lines.append("")
+
+    for idx, (k, sub) in enumerate(subtables):
+        sub_lines = _serialize_toml_table(sub, prefix + (k,))
+        if sub_lines:
+            if lines and lines[-1] != "":
+                lines.append("")
+            lines.extend(sub_lines)
+            if idx < len(subtables) - 1:
+                lines.append("")
+    return lines
+
+
+def read_raw_config_toml(config_path: Optional[Path] = None) -> Dict[str, Any]:
+    """Read existing config.toml into a plain nested dict (or empty dict if missing)."""
+    path = config_path or get_default_config_path()
+    if not path.is_file():
+        return {}
+    with path.open("rb") as f:
+        return tomllib.load(f)
+
+
+def write_raw_config_toml(data: Dict[str, Any], config_path: Optional[Path] = None) -> Path:
+    """Atomically write nested dict to config.toml."""
+    path = config_path or get_default_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Keep well-known top-level sections in a clean, readable order
+    ordered: Dict[str, Any] = {}
+    for section in ("general", "execution", "storage", "providers"):
+        if section in data:
+            ordered[section] = data[section]
+    for k, v in data.items():
+        if k not in ordered:
+            ordered[k] = v
+
+    content = "\n".join(_serialize_toml_table(ordered)).rstrip() + "\n"
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    tmp_path.write_text(content, encoding="utf-8")
+    os.replace(tmp_path, path)
+    return path
+
+
+def normalize_provider_name(name: str) -> str:
+    cleaned = name.strip().lower()
+    if not cleaned or not _PROVIDER_NAME_RE.match(cleaned):
+        raise ValueError(
+            "Provider name must be 1–48 lowercase letters, digits, hyphens, or underscores (e.g. openai, deepseek, my-llm)."
+        )
+    return cleaned
+
+
+def upsert_provider_in_config(
+    name: str,
+    base_url: Optional[str] = None,
+    api_key: Optional[str] = None,
+    clear_api_key: bool = False,
+    model: Optional[str] = None,
+    set_as_default: bool = False,
+    set_as_fallback: bool = False,
+    config_path: Optional[Path] = None,
+) -> Path:
+    """Add or update [providers.<name>] in config.toml and optionally set as default/fallback."""
+    pname = normalize_provider_name(name)
+    data = read_raw_config_toml(config_path)
+    providers = data.setdefault("providers", {})
+    if not isinstance(providers, dict):
+        providers = {}
+        data["providers"] = providers
+
+    existing = providers.get(pname)
+    entry: Dict[str, Any] = dict(existing) if isinstance(existing, dict) else {}
+
+    if base_url is not None:
+        cleaned_url = base_url.strip()
+        if cleaned_url:
+            entry["base_url"] = cleaned_url
+        else:
+            entry.pop("base_url", None)
+
+    if clear_api_key:
+        entry.pop("api_key", None)
+    elif api_key is not None and api_key.strip():
+        entry["api_key"] = api_key.strip()
+
+    if model is not None:
+        cleaned_model = model.strip()
+        if cleaned_model:
+            entry["model"] = cleaned_model
+        else:
+            entry.pop("model", None)
+
+    providers[pname] = entry
+
+    general = data.setdefault("general", {})
+    if not isinstance(general, dict):
+        general = {}
+        data["general"] = general
+
+    if set_as_default:
+        general["default_provider"] = pname
+        if entry.get("model"):
+            general["model"] = entry["model"]
+    if set_as_fallback:
+        general["fallback_provider"] = pname
+        if entry.get("model"):
+            general["fallback_model"] = entry["model"]
+
+    return write_raw_config_toml(data, config_path)
+
+
+def delete_provider_in_config(name: str, config_path: Optional[Path] = None) -> Tuple[bool, Path]:
+    """Remove [providers.<name>] from config.toml."""
+    pname = normalize_provider_name(name)
+    data = read_raw_config_toml(config_path)
+    providers = data.get("providers")
+    removed = False
+    if isinstance(providers, dict) and pname in providers:
+        del providers[pname]
+        removed = True
+
+    general = data.get("general")
+    if isinstance(general, dict):
+        if str(general.get("fallback_provider", "")).strip().lower() == pname:
+            general.pop("fallback_provider", None)
+            general.pop("fallback_model", None)
+        if str(general.get("default_provider", "")).strip().lower() == pname:
+            remaining = list(providers.keys()) if isinstance(providers, dict) else []
+            if remaining:
+                general["default_provider"] = remaining[0]
+                next_model = providers[remaining[0]].get("model") if isinstance(providers[remaining[0]], dict) else None
+                if next_model:
+                    general["model"] = next_model
+            else:
+                general.pop("default_provider", None)
+
+    saved_path = write_raw_config_toml(data, config_path)
+    return removed, saved_path
+
+
+def update_general_in_config(
+    default_provider: Optional[str] = None,
+    model: Optional[str] = None,
+    fallback_provider: Optional[str] = None,
+    clear_fallback: bool = False,
+    max_agent_steps: Optional[int] = None,
+    auto_approve_safe: Optional[bool] = None,
+    config_path: Optional[Path] = None,
+) -> Path:
+    """Update [general] settings in config.toml."""
+    data = read_raw_config_toml(config_path)
+    general = data.setdefault("general", {})
+    if not isinstance(general, dict):
+        general = {}
+        data["general"] = general
+
+    if default_provider is not None and default_provider.strip():
+        general["default_provider"] = normalize_provider_name(default_provider)
+    if model is not None:
+        cleaned_model = model.strip()
+        if cleaned_model:
+            general["model"] = cleaned_model
+    if clear_fallback:
+        general.pop("fallback_provider", None)
+        general.pop("fallback_model", None)
+    elif fallback_provider is not None:
+        cleaned_fb = fallback_provider.strip()
+        if cleaned_fb:
+            general["fallback_provider"] = normalize_provider_name(cleaned_fb)
+        else:
+            general.pop("fallback_provider", None)
+            general.pop("fallback_model", None)
+    if max_agent_steps is not None and max_agent_steps > 0:
+        general["max_agent_steps"] = int(max_agent_steps)
+    if auto_approve_safe is not None:
+        general["auto_approve_safe"] = bool(auto_approve_safe)
+
+    return write_raw_config_toml(data, config_path)

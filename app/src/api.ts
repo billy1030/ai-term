@@ -76,6 +76,16 @@ export interface SftpEntry {
   mtime: number;
 }
 
+export interface ProviderConfigSummary {
+  name: string;
+  base_url: string;
+  model: string;
+  has_api_key: boolean;
+  api_key_masked: string;
+  api_key_source: "config" | "env" | "none";
+  in_config_file: boolean;
+}
+
 export interface SettingsInfo {
   config_path: string;
   default_provider: string;
@@ -83,8 +93,10 @@ export interface SettingsInfo {
   auto_approve_safe: boolean;
   max_agent_steps: number;
   fallback_provider?: string | null;
+  fallback_model?: string | null;
   providers: string[];
   provider_models?: Record<string, string>;
+  provider_configs?: Record<string, ProviderConfigSummary>;
 }
 
 export interface PlanItem {

@@ -250,3 +250,55 @@ def test_backup_export_and_import_roundtrip(tmp_path: Path):
     body = imp.json()
     assert body["restored"] is True
     assert body["ui_state"]["launch_groups"][0]["name"] == "Lab"
+
+
+def test_config_toml_provider_crud_and_masking(tmp_path: Path):
+    from aiterm.config.settings import (
+        delete_provider_in_config,
+        mask_api_key,
+        read_raw_config_toml,
+        update_general_in_config,
+        upsert_provider_in_config,
+    )
+
+    cfg = tmp_path / "config.toml"
+    assert mask_api_key("sk-1234567890abcd") == "sk-1...abcd"
+    assert mask_api_key("short") == "*****"
+    assert mask_api_key(None) == ""
+
+    upsert_provider_in_config(
+        name="custom-llm",
+        base_url="https://api.example.com/v1",
+        api_key="sk-secret-key-9999",
+        model="model-v1",
+        set_as_default=True,
+        config_path=cfg,
+    )
+    raw = read_raw_config_toml(cfg)
+    assert raw["general"]["default_provider"] == "custom-llm"
+    assert raw["general"]["model"] == "model-v1"
+    assert raw["providers"]["custom-llm"]["api_key"] == "sk-secret-key-9999"
+
+    # Update model while leaving api_key blank preserves existing key
+    upsert_provider_in_config(
+        name="custom-llm",
+        base_url="https://api.example.com/v1",
+        api_key="",
+        model="model-v2",
+        config_path=cfg,
+    )
+    raw2 = read_raw_config_toml(cfg)
+    assert raw2["providers"]["custom-llm"]["api_key"] == "sk-secret-key-9999"
+    assert raw2["providers"]["custom-llm"]["model"] == "model-v2"
+
+    # Update general settings
+    update_general_in_config(max_agent_steps=60, auto_approve_safe=True, config_path=cfg)
+    raw3 = read_raw_config_toml(cfg)
+    assert raw3["general"]["max_agent_steps"] == 60
+    assert raw3["general"]["auto_approve_safe"] is True
+
+    # Delete provider
+    removed, _ = delete_provider_in_config("custom-llm", config_path=cfg)
+    assert removed is True
+    raw4 = read_raw_config_toml(cfg)
+    assert "custom-llm" not in raw4.get("providers", {})

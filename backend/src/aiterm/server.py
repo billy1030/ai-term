@@ -15,7 +15,17 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from aiterm.agent.session import AgentSession
-from aiterm.config.settings import get_default_config_dir, get_default_config_path, get_settings
+from aiterm.config.settings import (
+    ProviderConfig,
+    delete_provider_in_config,
+    get_default_config_dir,
+    get_default_config_path,
+    get_settings,
+    mask_api_key,
+    read_raw_config_toml,
+    update_general_in_config,
+    upsert_provider_in_config,
+)
 from aiterm.mcp.manager import MCPScope, ScopedMCPManager
 from aiterm.providers.factory import get_provider
 from aiterm.skills.extractor import (
@@ -82,9 +92,17 @@ async def health() -> Dict[str, Any]:
     return {"status": "ok", "sessions": len(ssh_manager.list_sessions())}
 
 
-@app.get("/api/settings")
-async def read_settings() -> Dict[str, Any]:
+def _refresh_agent_settings() -> None:
+    fresh = get_settings()
+    for agent in agent_sessions.values():
+        agent.settings = fresh
+
+
+def _build_settings_payload() -> Dict[str, Any]:
     settings = get_settings()
+    raw_toml = read_raw_config_toml()
+    raw_providers = raw_toml.get("providers") if isinstance(raw_toml.get("providers"), dict) else {}
+
     active_provider = settings.general.default_provider
     fallback_provider = settings.general.fallback_provider
     provider_cfg = settings.providers.get_provider_config(active_provider)
@@ -94,16 +112,39 @@ async def read_settings() -> Dict[str, Any]:
         fallback_provider=fallback_provider,
     )
     provider_models: Dict[str, str] = {}
+    provider_configs: Dict[str, Dict[str, Any]] = {}
     for p in configured:
         pcfg = settings.providers.get_provider_config(p)
         if pcfg.model:
-            provider_models[p] = pcfg.model
+            pmodel = pcfg.model
         elif fallback_provider and p == fallback_provider.lower() and settings.general.fallback_model:
-            provider_models[p] = settings.general.fallback_model
+            pmodel = settings.general.fallback_model
         elif p == active_provider.lower():
-            provider_models[p] = settings.general.model
+            pmodel = settings.general.model
         else:
-            provider_models[p] = ""
+            pmodel = ""
+        provider_models[p] = pmodel
+
+        raw_entry = raw_providers.get(p) if isinstance(raw_providers.get(p), dict) else {}
+        config_key = str(raw_entry.get("api_key") or "").strip() if raw_entry else ""
+        resolved_key = (pcfg.api_key or "").strip()
+        if config_key:
+            key_source = "config"
+        elif resolved_key:
+            key_source = "env"
+        else:
+            key_source = "none"
+
+        provider_configs[p] = {
+            "name": p,
+            "base_url": pcfg.base_url or "",
+            "model": pmodel,
+            "has_api_key": bool(resolved_key),
+            "api_key_masked": mask_api_key(resolved_key),
+            "api_key_source": key_source,
+            "in_config_file": p in raw_providers,
+        }
+
     return {
         "config_path": str(get_default_config_path()),
         "default_provider": active_provider,
@@ -111,21 +152,115 @@ async def read_settings() -> Dict[str, Any]:
         "auto_approve_safe": settings.general.auto_approve_safe,
         "max_agent_steps": settings.general.max_agent_steps,
         "fallback_provider": fallback_provider,
+        "fallback_model": settings.general.fallback_model,
         "providers": configured,
         "provider_models": provider_models,
+        "provider_configs": provider_configs,
     }
+
+
+@app.get("/api/settings")
+async def read_settings() -> Dict[str, Any]:
+    return _build_settings_payload()
+
+
+class ProviderUpsertRequest(BaseModel):
+    name: str
+    base_url: Optional[str] = None
+    api_key: Optional[str] = None
+    clear_api_key: bool = False
+    model: Optional[str] = None
+    set_as_default: bool = False
+    set_as_fallback: bool = False
+
+
+class GeneralSettingsRequest(BaseModel):
+    default_provider: Optional[str] = None
+    model: Optional[str] = None
+    fallback_provider: Optional[str] = None
+    clear_fallback: bool = False
+    max_agent_steps: Optional[int] = None
+    auto_approve_safe: Optional[bool] = None
+
+
+@app.post("/api/settings/provider")
+async def save_provider_settings(req: ProviderUpsertRequest) -> Dict[str, Any]:
+    try:
+        saved_path = upsert_provider_in_config(
+            name=req.name,
+            base_url=req.base_url,
+            api_key=req.api_key,
+            clear_api_key=req.clear_api_key,
+            model=req.model,
+            set_as_default=req.set_as_default,
+            set_as_fallback=req.set_as_fallback,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    _refresh_agent_settings()
+    payload = _build_settings_payload()
+    payload["saved_path"] = str(saved_path)
+    return payload
+
+
+@app.delete("/api/settings/provider/{name}")
+async def remove_provider_settings(name: str) -> Dict[str, Any]:
+    try:
+        removed, saved_path = delete_provider_in_config(name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    _refresh_agent_settings()
+    payload = _build_settings_payload()
+    payload["deleted"] = removed
+    payload["saved_path"] = str(saved_path)
+    return payload
+
+
+@app.post("/api/settings/general")
+async def save_general_settings(req: GeneralSettingsRequest) -> Dict[str, Any]:
+    try:
+        saved_path = update_general_in_config(
+            default_provider=req.default_provider,
+            model=req.model,
+            fallback_provider=req.fallback_provider,
+            clear_fallback=req.clear_fallback,
+            max_agent_steps=req.max_agent_steps,
+            auto_approve_safe=req.auto_approve_safe,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    _refresh_agent_settings()
+    payload = _build_settings_payload()
+    payload["saved_path"] = str(saved_path)
+    return payload
 
 
 class ProviderTestRequest(BaseModel):
     provider: Optional[str] = None
     model: Optional[str] = None
+    base_url: Optional[str] = None
+    api_key: Optional[str] = None
 
 
 @app.post("/api/settings/test")
 async def test_provider(req: ProviderTestRequest) -> Dict[str, Any]:
     settings = get_settings()
     try:
-        provider = get_provider(name=req.provider, model=req.model, settings=settings, validate=True)
+        target_name = (req.provider or settings.general.default_provider).strip().lower()
+        if req.base_url is not None or (req.api_key is not None and req.api_key.strip()):
+            existing_cfg = settings.providers.get_provider_config(target_name)
+            override_cfg = ProviderConfig(
+                api_key=(req.api_key.strip() if req.api_key and req.api_key.strip() else existing_cfg.api_key),
+                base_url=(req.base_url.strip() if req.base_url is not None and req.base_url.strip() else existing_cfg.base_url),
+                model=(req.model.strip() if req.model and req.model.strip() else existing_cfg.model),
+            )
+            if hasattr(settings.providers, target_name):
+                setattr(settings.providers, target_name, override_cfg)
+            else:
+                extra = getattr(settings.providers, "__pydantic_extra__", None)
+                if extra is not None:
+                    extra[target_name] = override_cfg
+        provider = get_provider(name=target_name, model=req.model or None, settings=settings, validate=True)
         ok, detail = await provider.health_check(timeout=10.0)
         return {"ok": ok, "provider": provider.name, "model": provider.model, "detail": detail}
     except Exception as exc:

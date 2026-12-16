@@ -1,10 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  Archive,
   ChevronDown,
   ChevronRight,
-  Download,
   FolderOpen,
   Import,
   Layers,
@@ -23,7 +21,6 @@ import {
   Sparkles,
   Terminal as TerminalIcon,
   Trash2,
-  Upload,
   X,
 } from "lucide-react";
 
@@ -38,6 +35,7 @@ import { TerminalPane } from "./components/TerminalPane";
 import { SftpPanel } from "./components/SftpPanel";
 import { AiCopilotPanel } from "./components/AiCopilotPanel";
 import { HostModal } from "./components/HostModal";
+import { SettingsModal } from "./components/SettingsModal";
 import { WorkspaceManagerModal } from "./components/WorkspaceManagerModal";
 
 export default function App() {
@@ -203,7 +201,6 @@ export default function App() {
 
   const [selectedProvider, setSelectedProvider] = useState("");
   const [selectedModel, setSelectedModel] = useState("");
-  const [providerTestResult, setProviderTestResult] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const notify = (msg: string) => {
@@ -498,7 +495,6 @@ export default function App() {
         category: "Action",
         label: "Open AI Provider Settings",
         run: () => {
-          setProviderTestResult(null);
           setShowSettingsModal(true);
         },
       }
@@ -550,29 +546,6 @@ export default function App() {
     setHosts((prev) => prev.filter((h) => h.id !== host.id));
     setHostPendingDelete(null);
     notify(`Deleted host "${host.name}"`);
-  };
-
-  const handleTestProvider = async () => {
-    setProviderTestResult("Testing...");
-    try {
-      const res = await apiFetch<{ ok: boolean; provider: string; model?: string; detail: string }>(
-        "/api/settings/test",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            provider: selectedProvider || null,
-            model: selectedModel || null,
-          }),
-        }
-      );
-      setProviderTestResult(
-        res.ok
-          ? `Connected to ${res.provider}/${res.model} (${res.detail})`
-          : `Failed (${res.provider}): ${res.detail}`
-      );
-    } catch (err) {
-      setProviderTestResult(`Error: ${err}`);
-    }
   };
 
   const handleExportBackup = async () => {
@@ -803,7 +776,6 @@ export default function App() {
           <button
             className="icon-btn"
             onClick={async () => {
-              setProviderTestResult(null);
               setShowSettingsModal(true);
               try {
                 const fresh = await apiFetch<SettingsInfo>("/api/settings");
@@ -1410,126 +1382,21 @@ export default function App() {
 
       {/* Settings Modal */}
       {showSettingsModal && (
-        <div className="modal-backdrop" onClick={() => setShowSettingsModal(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <h3 style={{ margin: 0, fontSize: 15 }}>AI Provider Settings</h3>
-              <button className="icon-btn" onClick={() => setShowSettingsModal(false)}>
-                <X size={16} />
-              </button>
-            </div>
-
-            <div style={{ fontSize: 12, color: "var(--text-2)" }}>
-              Config loaded from:{" "}
-              <code style={{ color: "var(--text-1)" }}>{settings?.config_path || "defaults"}</code>
-              <br />
-              Automatically reuses <code>~/.config/aishell/config.toml</code> if{" "}
-              <code>~/.config/aiterm/config.toml</code> is not present.
-            </div>
-
-            <div className="form-grid">
-              <div className="form-field">
-                <label>Active Provider</label>
-                <select
-                  value={selectedProvider}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setSelectedProvider(next);
-                    const nextModel = settings?.provider_models?.[next];
-                    if (nextModel !== undefined) {
-                      setSelectedModel(nextModel);
-                    }
-                  }}
-                >
-                  {(settings?.providers?.length ? settings.providers : [selectedProvider].filter(Boolean)).map(
-                    (p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    )
-                  )}
-                </select>
-              </div>
-              <div className="form-field">
-                <label>Model Override</label>
-                <input
-                  value={selectedModel}
-                  onChange={(e) => setSelectedModel(e.target.value)}
-                  placeholder="Default from config.toml"
-                />
-              </div>
-            </div>
-
-            {providerTestResult && (
-              <div className="proposal-output" style={{ fontSize: 12 }}>
-                {providerTestResult}
-              </div>
-            )}
-
-            <div
-              style={{
-                borderTop: "1px solid var(--border)",
-                paddingTop: 12,
-                marginTop: 4,
-                display: "flex",
-                flexDirection: "column",
-                gap: 8,
-              }}
-            >
-              <strong style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6 }}>
-                <Archive size={14} color="var(--accent)" />
-                Backup &amp; Restore (Config, Hosts, Workspaces &amp; Skills)
-              </strong>
-              <label className="toggle-label" style={{ fontSize: 12 }}>
-                <input
-                  type="checkbox"
-                  checked={includeConfigToml}
-                  onChange={(e) => setIncludeConfigToml(e.target.checked)}
-                />
-                Include <code>config.toml</code> (API keys &amp; provider endpoints)
-              </label>
-              <div style={{ display: "flex", gap: 8 }}>
-                <button
-                  className="btn-secondary"
-                  style={{ flex: 1, justifyContent: "center" }}
-                  disabled={backupBusy}
-                  onClick={handleExportBackup}
-                >
-                  <Download size={13} /> Export Backup (.zip)
-                </button>
-                <button
-                  className="btn-secondary"
-                  style={{ flex: 1, justifyContent: "center" }}
-                  disabled={backupBusy}
-                  onClick={handleImportBackup}
-                >
-                  <Upload size={13} /> Import Backup (.zip)
-                </button>
-              </div>
-              {backupStatus && (
-                <div
-                  className="proposal-output"
-                  style={{
-                    fontSize: 11.5,
-                    color: backupStatus.startsWith("✓") ? "var(--green)" : "var(--red)",
-                    wordBreak: "break-all",
-                  }}
-                >
-                  {backupStatus}
-                </div>
-              )}
-            </div>
-
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button className="btn-secondary" onClick={handleTestProvider}>
-                Test Connection
-              </button>
-              <button className="btn-primary" onClick={() => setShowSettingsModal(false)}>
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
+        <SettingsModal
+          settings={settings}
+          selectedProvider={selectedProvider}
+          selectedModel={selectedModel}
+          onSelectProvider={setSelectedProvider}
+          onSelectModel={setSelectedModel}
+          onSettingsUpdated={(next) => setSettings(next)}
+          includeConfigToml={includeConfigToml}
+          onChangeIncludeConfigToml={setIncludeConfigToml}
+          backupBusy={backupBusy}
+          backupStatus={backupStatus}
+          onExportBackup={handleExportBackup}
+          onImportBackup={handleImportBackup}
+          onClose={() => setShowSettingsModal(false)}
+        />
       )}
 
       {/* New Launch Group Modal */}
